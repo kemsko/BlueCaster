@@ -24,6 +24,7 @@ pub mod mic_processing;
 pub mod mixer;
 pub mod paired_devices;
 pub mod pairing_dialog;
+pub mod product_photo;
 pub mod signal_chain;
 pub mod stream;
 

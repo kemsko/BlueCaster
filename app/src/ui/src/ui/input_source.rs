@@ -274,8 +274,9 @@ impl Render for InputSource {
             .flex()
             .flex_col()
             .gap(theme::S3)
-            .child(super::label_hint(t("capture.input_source"), t("ui.headset_mic_quality"), cx))
+            .child(super::text(t("capture.input_source")))
             .child(pick)
+            .child(super::hint(t("ui.headset_mic_quality"), cx))
             .when(v.no_output, |d| d.child(field_warn(t("ui.headset_mic_no_output"), false, cx)))
             .when(v.loops, |d| d.child(field_warn(t("capture.mic_loop_here"), true, cx)))
             .when_some(v.hifi_rates, |d, (play, rec)| {

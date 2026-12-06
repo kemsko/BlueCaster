@@ -42,6 +42,7 @@ use ui_model::view::devices::{
 
 use super::device_settings::DeviceSettings;
 use super::dialog::{self, Question};
+use super::product_photo;
 use super::{ButtonKind, IconName, button, icon, icon_button};
 use crate::app::{self, RouteName};
 use crate::core::Core;
@@ -251,6 +252,7 @@ pub struct DevicePicker {
     /// Picked here: the list shows the chosen entry only
     folded: bool,
     manual: Entity<InputState>,
+    manual_open: bool,
     /// Stop pressed: a continuous scan ends there
     stopped: bool,
     disconnecting: bool,
@@ -263,6 +265,7 @@ pub struct DevicePicker {
     /// settings of one device showed on, and were saved into, the next one
     /// once the core's list changed order)
     settings: HashMap<String, Entity<DeviceSettings>>,
+    settings_open: Option<String>,
     /// With manage: the saved list scrolls once to the device in use, else
     /// the one used last (the owner's page scrolls with the anchor's handle)
     focus: Option<ScrollAnchor>,
@@ -305,6 +308,7 @@ impl DevicePicker {
             props,
             folded: false,
             manual,
+            manual_open: false,
             stopped: false,
             disconnecting: false,
             busy: false,
@@ -312,6 +316,7 @@ impl DevicePicker {
             new_name,
             rename_tried: false,
             settings: HashMap::new(),
+            settings_open: None,
             focus: None,
             drawn: false,
             show_saved: false,
@@ -807,6 +812,10 @@ impl DevicePicker {
         let mut addresses = vec![d.address.clone()];
         // Every address of a set: both earbuds'
         addresses.extend(d.set_addresses.iter().cloned());
+        let product_card = self.props.manage && self.props.settings;
+        let saved_card = product_card && prefix == "s";
+        let expanded = self.settings_open.as_ref() == Some(&key);
+        let fallback = if d.audio { IconName::Headphones } else { IconName::Bluetooth };
         let text = div()
             .flex()
             .flex_col()
@@ -820,7 +829,7 @@ impl DevicePicker {
                     .text_color(p.text_2)
                     .child(addresses.join(", ")),
             );
-        let services = {
+        let services = || {
             let d = d.clone();
             Button::new("services")
                 .label(t("ui.pairing.services"))
@@ -840,13 +849,15 @@ impl DevicePicker {
             .justify_end()
             .items_center()
             .gap(theme::S1)
-            .when(d.saved && !self.props.saved_only && !found_saved, |x| x.child(services))
-            .when(d.saved && !found_saved, |x| x.child(tag(t("device.tag_saved"), cx)))
+            .when(d.saved && !self.props.saved_only && !found_saved && !saved_card, |x| x.child(services()))
+            .when(d.saved && !found_saved && !saved_card, |x| x.child(tag(t("device.tag_saved"), cx)))
             .when(found_saved, |x| {
                 x.child(tag(t("ui.devices.tag_added"), cx).border_color(p.bad_line).text_color(p.bad_text))
             })
-            .when_some(kind_tag(d), |x, k| x.child(tag(k, cx)))
-            .when_some(d.rssi.filter(|_| !has_paired), |x, rssi| x.child(tag(format!("{rssi} dBm"), cx)));
+            .when_some(kind_tag(d).filter(|_| !product_card || d.le_audio), |x, k| x.child(tag(k, cx)))
+            .when_some(d.rssi.filter(|_| !has_paired && !product_card), |x, rssi| {
+                x.child(tag(format!("{rssi} dBm"), cx))
+            });
         let actions = div().flex().items_center().gap(theme::S1);
         let actions = if let (Some(connect), false) = (self.props.on_connect.clone(), has_paired) {
             let (a, n, le) = (d.address.clone(), d.name.clone(), d.le_audio);
@@ -886,7 +897,7 @@ impl DevicePicker {
                         })),
                 )
             })
-            .when(d.saved && !self.props.saved_only && !found_saved, |x| {
+            .when(d.saved && !self.props.saved_only && !found_saved && (!saved_card || expanded), |x| {
                 let (edit, repair, forget) = (d.clone(), d.clone(), d.clone());
                 x.child(
                     icon_button("edit", IconName::Edit, format!("{}: {label}", t("device.edit_name")))
@@ -901,6 +912,100 @@ impl DevicePicker {
                         .on_click(cx.listener(move |this, _, window, cx| this.open_forget(&forget, window, cx))),
                 )
             });
+        if product_card {
+            let p = *cx.palette();
+            let subtitle = addresses.join(", ");
+            let identity = product_photo::identity(
+                label.clone(),
+                &d.name,
+                subtitle.clone(),
+                fallback,
+                if saved_card { 64. } else { 46. },
+                cx,
+            );
+            let (tools, management) = if saved_card {
+                let action = t(if expanded { "modal.close" } else { "ui.nav.settings" });
+                let connection = self.core.read(cx).snap().and_then(|snap| {
+                    let (address, _) = ui_model::profile::side_in_use(snap)?;
+                    (snap.stream.state != StreamState::Error
+                        && addresses.iter().any(|a| a.eq_ignore_ascii_case(&address)))
+                    .then_some(snap.stream.state)
+                });
+                let status = match connection {
+                    Some(state) => {
+                        tag(super::stream::state_label(state), cx).text_color(super::stream::state_colors(state, &p).0)
+                    }
+                    None => tag(t("device.tag_saved"), cx),
+                };
+                let header = div().flex().flex_wrap().items_center().gap(theme::S2).child(status).child(
+                    button(
+                        "device-settings",
+                        action.clone(),
+                        if expanded { ButtonKind::Subtle } else { ButtonKind::Default },
+                    )
+                    .icon(icon(if expanded { IconName::ChevronDown } else { IconName::Settings }))
+                    .accessibility_label(format!("{action} · {label}"))
+                    .on_click(cx.listener({
+                        let key = key.clone();
+                        move |this, _, _, cx| {
+                            this.settings_open = (!expanded).then(|| key.clone());
+                            cx.notify();
+                        }
+                    })),
+                );
+                (header, Some(actions))
+            } else {
+                (actions, None)
+            };
+            return div()
+                .id(SharedString::from(format!("row-{prefix}{key}")))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(theme::S2)
+                        .px(theme::S3)
+                        .py(if saved_card { theme::S3 } else { theme::S2 })
+                        .child(identity)
+                        .child(div().flex().flex_wrap().items_center().gap(theme::S2).child(tags).child(tools)),
+                )
+                .when(saved_card && expanded, |x| {
+                    x.child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_between()
+                            .items_center()
+                            .gap(theme::S2)
+                            .px(theme::S3)
+                            .py(theme::S2)
+                            .border_t_1()
+                            .border_color(p.border)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .font_family(theme::FONT_MONO)
+                                    .text_size(theme::FS_SMALL)
+                                    .text_color(p.text_2)
+                                    .child(subtitle),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(theme::S1)
+                                    .child(services())
+                                    .children(management),
+                            ),
+                    )
+                })
+                .into_any_element();
+        }
         let (a, n, le) = (d.address.clone(), d.name.clone(), d.le_audio);
         div()
             .id(SharedString::from(format!("row-{prefix}{key}")))
@@ -921,7 +1026,7 @@ impl DevicePicker {
                 )
             })
             .when_some(paired, |x, s| x.child(s))
-            .child(div().flex_none().child(icon(if d.audio { IconName::Headphones } else { IconName::Bluetooth })))
+            .child(div().flex_none().child(icon(fallback)))
             .child(text)
             .child(tags)
             .child(actions)
@@ -983,6 +1088,15 @@ impl DevicePicker {
                 }),
             )
         });
+        let manual = self.props.add_apart.then(|| {
+            let label = t(if self.manual_open { "modal.close" } else { "connection.manual" });
+            button("manual-toggle", label.trim_end_matches([':', '：']).to_owned(), ButtonKind::Subtle)
+                .icon(icon(IconName::Edit))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.manual_open = !this.manual_open;
+                    cx.notify();
+                }))
+        });
         div()
             .flex()
             .flex_wrap()
@@ -998,6 +1112,7 @@ impl DevicePicker {
                     .gap(theme::S4)
                     .children(mode)
                     .children(show_saved)
+                    .children(manual)
                     .child(action),
             )
     }
@@ -1088,6 +1203,7 @@ impl DevicePicker {
         // One device, one entry (issue #86): its settings view goes by its key
         let keys: Vec<String> = saved.iter().map(|d| device_key(&d.address, d.le_audio)).collect();
         self.settings.retain(|k, _| keys.contains(k));
+        self.settings_open = self.settings_open.take().filter(|k| keys.contains(k));
         // The entry to scroll to: none for the first (the page shows it)
         let focus = self.focus.as_ref().and_then(|_| crate::screens::codecs::focus_address(snap));
         let focus_at = focus.and_then(|f| {
@@ -1097,7 +1213,8 @@ impl DevicePicker {
         });
         let mut entries = Vec::new();
         for (at, (d, key)) in saved.iter().zip(&keys).enumerate() {
-            let settings = self.props.settings.then(|| {
+            let expanded = self.props.settings && self.settings_open.as_ref() == Some(key);
+            let settings = expanded.then(|| {
                 let view = self
                     .settings
                     .entry(key.clone())
@@ -1111,8 +1228,8 @@ impl DevicePicker {
                 div()
                     .id(SharedString::from(format!("saved-{key}")))
                     .border_1()
-                    .border_color(p.border)
-                    .rounded(theme::RADIUS)
+                    .border_color(if expanded { p.accent_fill } else { p.border })
+                    .rounded(theme::RADIUS_CARD)
                     .bg(p.surface)
                     .when_some(anchor, |x, a| x.anchor_scroll(Some(a)))
                     .child(self.row(d, "s", cx))
@@ -1181,7 +1298,7 @@ impl DevicePicker {
                     cx,
                 ))
             })
-            .child(self.manual_field(cx))
+            .when(!self.props.add_apart || self.manual_open, |d| d.child(self.manual_field(cx)))
     }
 }
 

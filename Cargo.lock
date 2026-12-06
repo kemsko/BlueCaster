@@ -823,6 +823,7 @@ dependencies = [
  "tracing",
  "ui-host",
  "ui-model",
+ "ureq",
  "win-sys",
  "windows-version",
 ]

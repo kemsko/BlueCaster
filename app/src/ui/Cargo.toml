@@ -27,6 +27,7 @@ test-signal.workspace = true
 ui-host.workspace = true
 raw-window-handle = "0.6"
 windows-version = "0.1"
+ureq = { version = "3.3", default-features = false, features = ["rustls", "win-system-proxy"] }
 
 [dev-dependencies]
 # Headless windows driven by pointer, keyboard and wheel input (src/testing.rs)

@@ -31,10 +31,16 @@ fn state(auto: bool, codec: &str) -> Value {
     s
 }
 
-fn open(cx: &mut TestAppContext, auto: bool, codec: &str) -> (Harness, AnyWindowHandle, Entity<Codecs>) {
+fn open_compact(cx: &mut TestAppContext, auto: bool, codec: &str) -> (Harness, AnyWindowHandle, Entity<Codecs>) {
     let mut h = Harness::start(cx, state(auto, codec));
     h.answer("audio.devices", Answer::Ok(json!([])));
     let (w, view) = h.open_sized(cx, (1000., 1400.), |window, cx| cx.new(|cx| Codecs::new(window, cx)));
+    (h, w, view)
+}
+
+fn open(cx: &mut TestAppContext, auto: bool, codec: &str) -> (Harness, AnyWindowHandle, Entity<Codecs>) {
+    let (mut h, w, view) = open_compact(cx, auto, codec);
+    h.on(cx, w, |window, cx| window.click("codec-advanced", cx));
     (h, w, view)
 }
 
@@ -53,6 +59,7 @@ fn open_aptx(cx: &mut TestAppContext, codec: &str, quality: &str) -> (Harness, A
     let mut h = Harness::start(cx, s);
     h.answer("audio.devices", Answer::Ok(json!([])));
     let (w, _view) = h.open_sized(cx, (1000., 1400.), |window, cx| cx.new(|cx| Codecs::new(window, cx)));
+    h.on(cx, w, |window, cx| window.click("codec-advanced", cx));
     (h, w)
 }
 
@@ -82,6 +89,25 @@ fn focus_card(h: &mut Harness, cx: &mut TestAppContext, w: AnyWindowHandle, view
     let s = section(view, cx);
     let handle = cx.read(|cx| s.read(cx).focus.get(id).cloned()).expect("the card has a focus handle");
     h.on(cx, w, |window, cx| handle.focus(window, cx));
+}
+
+#[gpui_kit::test]
+fn the_compact_card_can_change_codecs_without_opening_advanced(cx: &mut TestAppContext) {
+    let (mut h, w, _) = open_compact(cx, false, "sbc");
+    let more = SharedString::from(format!("codec-{ADDR}-aac-more"));
+    assert!(h.on(cx, w, |window, _| window.try_find(more.clone()).is_none()));
+
+    h.on(cx, w, |window, cx| window.click(SharedString::from(format!("codec-{ADDR}")), cx));
+    let aac = h.on(cx, w, |window, _| {
+        window.find_all("choice").into_iter().find(|e| e.label() == Some("AAC")).unwrap().bounds().center()
+    });
+    h.on(cx, w, |window, cx| crate::testing::click_at(window, aac, cx));
+    assert_eq!(h.last_saved()["codec"], "aac");
+
+    h.on(cx, w, |window, cx| window.click("codec-advanced", cx));
+    assert!(h.on(cx, w, |window, _| window.try_find(more.clone()).is_some()));
+    h.on(cx, w, |window, cx| window.click("codec-advanced", cx));
+    assert!(h.on(cx, w, |window, _| window.try_find(more).is_none()));
 }
 
 #[gpui_kit::test]

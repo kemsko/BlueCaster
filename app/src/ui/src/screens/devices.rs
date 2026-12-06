@@ -159,8 +159,8 @@ impl Render for Devices {
             .child(cable_notes(self.devices.as_deref(), move |cx| {
                 let _ = weak.update(cx, |this, cx| this.load(cx));
             }))
-            .child(all_devices(&settings, cx))
             .child(self.picker.clone())
+            .child(all_devices(&settings, cx))
             .footer(self.add.clone())
             .into_any_element()
     }

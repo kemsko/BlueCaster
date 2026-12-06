@@ -334,18 +334,6 @@ impl Render for DeviceSettings {
                 super::icon_button("capture-refresh", IconName::ArrowSync, t("capture.app_refresh"))
                     .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
             );
-        // What the capture source does, in line with its label (each line of
-        // the text a part of its own: no separator to get wrong in a language)
-        let about = capture_hint(&mode);
-        let head = div()
-            .flex()
-            .flex_wrap()
-            .items_baseline()
-            .gap_x(theme::S3)
-            .child(div().child(super::text(t("capture.mode"))))
-            .children(
-                about.split('\n').map(str::trim).filter(|l| !l.is_empty()).map(|l| super::hint(l.to_owned(), cx)),
-            );
         // Output on the left, input on the right, line by line, so that the
         // two halves of a line are as high; one under the other where the
         // page has no room for both (the navigation opened in a narrow
@@ -378,9 +366,12 @@ impl Render for DeviceSettings {
                     .children(right.map(|r| r.when(both, |r| r.border_t_1().border_color(p.border))))
             })
         };
+        let about = capture_hint(&mode);
         let output = half(false)
-            .child(head)
+            .justify_start()
+            .child(super::text(t("capture.mode")))
             .child(control)
+            .children(about.split('\n').map(str::trim).filter(|l| !l.is_empty()).map(|l| super::hint(l.to_owned(), cx)))
             .when(mode == "app" && self.app_support == AppCaptureSupport::Unknown, |d| {
                 d.child(super::hint(t("ui.profile.app_capture_requirement"), cx))
             })
@@ -433,7 +424,7 @@ impl Render for DeviceSettings {
         div()
             .flex()
             .flex_col()
-            .children(line(Some(output), right(input_source)))
+            .children(line(Some(output), right(input_source).map(|d| d.justify_start())))
             .children(line(auto_switch.map(|a| half(false).child(a)), right(default_input).filter(|_| switches)))
             .children(line(Some(half(false).child(sound)), right(processing)))
             .children(line(crossfeed, None))

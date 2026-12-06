@@ -34,6 +34,8 @@ fn open(cx: &mut TestAppContext, size: (f32, f32), found: usize) -> (Harness, An
 fn output_and_input_are_side_by_side_in_the_default_window(cx: &mut TestAppContext) {
     // The page of the 960 px default window, beside its 240 px navigation
     let (mut h, w) = open(cx, (720., 608.), 0);
+    assert!(h.on(cx, w, |window, _| window.try_find("capture-source").is_none()));
+    h.on(cx, w, |window, cx| window.click("device-settings", cx));
     let (out, mic) =
         h.on(cx, w, |window, _| (window.find("capture-source").bounds(), window.find("mic-output").bounds()));
     assert!(mic.left() >= out.right(), "the input side is right of the output side: {out:?} {mic:?}");
@@ -44,6 +46,7 @@ fn output_and_input_are_side_by_side_in_the_default_window(cx: &mut TestAppConte
 fn output_and_input_stack_without_room_for_both(cx: &mut TestAppContext) {
     // The navigation opened in the smallest window: 780 - 240
     let (mut h, w) = open(cx, (540., 608.), 0);
+    h.on(cx, w, |window, cx| window.click("device-settings", cx));
     let (out, mic) =
         h.on(cx, w, |window, _| (window.find("capture-source").bounds(), window.find("mic-output").bounds()));
     assert!(mic.top() >= out.bottom(), "the input side is under the output side: {out:?} {mic:?}");
@@ -54,6 +57,8 @@ fn the_add_card_leaves_the_saved_devices_room_in_the_smallest_window(cx: &mut Te
     // The smallest main window (780 x 520) less its title bar, the
     // navigation closed; a scan that found more than fits
     let (mut h, w) = open(cx, (728., 488.), 8);
+    assert!(h.on(cx, w, |window, _| window.try_find("use-address").is_none()));
+    h.on(cx, w, |window, cx| window.click("manual-toggle", cx));
     // Scan is in the card's head, the address field's button under the
     // found devices: between them the list, the field's label and the gaps
     let (scan, add) = h.on(cx, w, |window, _| (window.find("scan").bounds(), window.find("use-address").bounds()));

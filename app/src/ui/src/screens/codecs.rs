@@ -20,8 +20,8 @@
 //! the core), shown chosen. A codec it may offer only once chosen
 //! (Device.codecs_on_request) stays a card of its own, chosen also while
 //! another one streams instead (issue #30). The codec chosen stays in the
-//! device's profile while Auto-select is on. The device is named without
-//! its address (shown on Audio Devices).
+//! device's profile while Auto-select is on. A quick picker is shown on each
+//! device's card, with the full controls under Advanced.
 //! Choosing changes the device's profile (made when first needed; the core
 //! keeps one per device and starts a stream in use again with it). What
 //! belongs to the device rather than the codec (capture source, volume sync,
@@ -65,8 +65,8 @@ use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, AsyncApp, Context, Div, DragMoveEvent, Entity, FocusHandle, FontWeight, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role, ScrollAnchor, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, canvas, div, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollAnchor, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, canvas, div, px,
 };
 use ipc::{AudioDevice, MediaEq, Method, Profile, StreamState};
 use ui_model::codecs::{
@@ -103,6 +103,7 @@ use crate::ui::dialog::{self, Question};
 use crate::ui::mic_processing::{
     MicProcessingBypass, MicProcessingSave, MicProcessingSource, mic_processing_row_bypass,
 };
+use crate::ui::product_photo;
 use crate::ui::stream::{dot, state_colors};
 use crate::ui::{self, BannerKind, ButtonKind, Choice, IconName, icon};
 use gpui_kit::component::Sizable as _;
@@ -291,6 +292,7 @@ pub struct Codecs {
     core: Entity<Core>,
     /// By key: a device keeps its section (and an open dialog) across updates
     sections: Vec<(String, Entity<DeviceCodecs>)>,
+    expanded: Option<String>,
     /// The PC's output devices with their formats (the headset microphone's
     /// output, Auto matching them in developer mode), again when the window
     /// comes back (changed in Windows meanwhile)
@@ -337,6 +339,7 @@ impl Codecs {
         let mut this = Codecs {
             core,
             sections: Vec::new(),
+            expanded: None,
             audio_devices: Rc::new(Vec::new()),
             audio_key,
             anchor: ScrollAnchor::for_handle(scroll.clone()),
@@ -383,6 +386,7 @@ impl Codecs {
             };
             self.sections.push((key, section));
         }
+        self.expanded = self.expanded.take().filter(|key| self.sections.iter().any(|(k, _)| k == key));
     }
 
     fn set_hide(&mut self, hide: bool, cx: &mut Context<Self>) {
@@ -447,9 +451,9 @@ impl Render for Codecs {
             ),
             None => options,
         };
-        let page = ui::page("codecs", t("ui.nav.codecs")).scroll(self.scroll.clone()).child(options);
+        let page = ui::page("codecs", t("ui.nav.codecs")).scroll(self.scroll.clone());
         if self.sections.is_empty() {
-            return page.child(Self::empty(cx)).into_any_element();
+            return page.child(Self::empty(cx)).child(options).into_any_element();
         }
         // A device saved on both sides: one card, its name once, the classic
         // part and the LE Audio part in it
@@ -466,61 +470,128 @@ impl Render for Codecs {
         let mut i = 0;
         while i < self.sections.len() {
             let (key, section) = &self.sections[i];
+            let Some(classic_or_le) = entry(key) else {
+                i += 1;
+                continue;
+            };
             if focus_at.is_none() && is_focus(key) {
                 focus_at = Some(items.len());
             }
             let pair = self.sections.get(i + 1).and_then(|(k2, s2)| {
-                let (a, b) = (entry(key)?, entry(k2)?);
+                let (a, b) = (classic_or_le, entry(k2)?);
                 (!a.le_audio && b.le_audio && a.address == b.address).then(|| (a, b, s2.clone()))
             });
-            match pair {
-                Some((a, b, le)) => {
-                    let state = [entry_state(&snap, a), entry_state(&snap, b)]
-                        .into_iter()
-                        .find(|s| *s != StreamState::Idle && *s != StreamState::Error)
-                        .unwrap_or(StreamState::Idle);
-                    items.push(
-                        ui::card(cx)
-                            .min_w_0()
-                            .child(device_head(
-                                key,
-                                &a.name,
-                                &device_macs(&[a, b]),
-                                state,
-                                {
-                                    // The side in use first: its EQ turns on when none is
-                                    let first = if ui_model::profile::first_le(&ui_model::profile::device_modes(
-                                        &snap.settings,
-                                        &a.address,
-                                    )) {
-                                        b
-                                    } else {
-                                        a
-                                    };
-                                    Some(
-                                        div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .items_center()
-                                            .gap(theme::S4)
-                                            .child(eq_head(&[a, b], first, cx))
-                                            .children(start_in(&snap, a, cx))
-                                            .into_any_element(),
-                                    )
-                                },
+            let sides: Vec<&AudioEntry> =
+                std::iter::once(classic_or_le).chain(pair.iter().map(|(_, b, _)| *b)).collect();
+            let modes = ui_model::profile::device_modes(&snap.settings, &classic_or_le.address);
+            let first = if ui_model::profile::first_le(&modes) {
+                sides.last().copied().unwrap_or(classic_or_le)
+            } else {
+                classic_or_le
+            };
+            let active = sides.iter().find_map(|e| {
+                let state = entry_state(&snap, e);
+                (!matches!(state, StreamState::Idle | StreamState::Error)).then_some((*e, state))
+            });
+            let (entry, state) = active.unwrap_or((first, StreamState::Idle));
+            let expanded = self.expanded.as_ref() == Some(key);
+            let action = t(if expanded { "modal.close" } else { "ui.settings.advanced" });
+            let button = ui::button(
+                "codec-advanced",
+                action.clone(),
+                if expanded { ButtonKind::Subtle } else { ButtonKind::Default },
+            )
+            .icon(icon(if expanded { IconName::ChevronDown } else { IconName::Settings }))
+            .accessibility_label(format!("{action} · {}", entry.name))
+            .on_click(cx.listener({
+                let key = key.clone();
+                move |this, _, _, cx| {
+                    this.expanded = (!expanded).then(|| key.clone());
+                    cx.notify();
+                }
+            }));
+            let p = *cx.palette();
+            let addresses = device_macs(&sides).join(", ");
+            let details = expanded.then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::S3)
+                    .pt(theme::S3)
+                    .border_t_1()
+                    .border_color(p.border)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_between()
+                            .items_center()
+                            .gap(theme::S2)
+                            .child(
+                                div()
+                                    .text_size(theme::FS_SMALL)
+                                    .font_family(theme::FONT_MONO)
+                                    .text_color(p.text_2)
+                                    .child(addresses.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(theme::S3)
+                                    .child(eq_head(&sides, first, cx))
+                                    .children(pair.is_some().then(|| start_in(&snap, classic_or_le, cx)).flatten()),
+                            ),
+                    )
+                    .child(section.clone())
+                    .children(pair.iter().map(|(_, _, le)| le.clone()))
+            });
+            let name = if entry.name.is_empty() { t("device.name_unknown") } else { entry.name.clone() };
+            items.push(
+                ui::card(cx)
+                    .id(SharedString::from(format!("codec-device-{key}")))
+                    .min_w_0()
+                    .when(expanded, |d| d.border_color(p.accent_fill))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(theme::S3)
+                            .child(product_photo::identity(
+                                name,
+                                &entry.device.name,
+                                addresses,
+                                IconName::Headphones,
+                                64.,
                                 cx,
                             ))
-                            .child(section.clone())
-                            .child(le)
-                            .into_any_element(),
-                    );
-                    i += 2;
-                }
-                None => {
-                    items.push(section.clone().into_any_element());
-                    i += 1;
-                }
-            }
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(theme::S3)
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(theme::S2)
+                                            .text_size(theme::FS_SMALL)
+                                            .text_color(p.text_2)
+                                            .child(dot(state_colors(state, &p).0).size(px(8.)))
+                                            .child(state_label(state)),
+                                    )
+                                    .child(div().w(px(140.)).child(crate::screens::home::codec_picker(entry, cx)))
+                                    .child(button),
+                            ),
+                    )
+                    .children(details)
+                    .into_any_element(),
+            );
+            i += 1 + usize::from(pair.is_some());
         }
         if self.scroll_pending {
             match focus_at.filter(|&at| at > 0) {
@@ -543,7 +614,7 @@ impl Render for Codecs {
             }
         }
         self.drawn = true;
-        page.children(items).into_any_element()
+        page.children(items).child(options).into_any_element()
     }
 }
 
@@ -804,59 +875,6 @@ fn call_section(weak: WeakEntity<DeviceCodecs>, card: &'static str, e: &AudioEnt
         .child(div().mx(-theme::S2).child(mic_row))
         .child(eq_toggle)
         .child(div().mx(-theme::S2).child(eq_row))
-}
-
-/// The device's name and address in a card's header: what is beside them
-/// goes to the next line when less is left
-const HEAD_NAME_MIN: f32 = 260.;
-
-/// A device's line above its codecs: the dot of its activity, its name and
-/// its addresses, `extra` on the right
-fn device_head(key: &str, name: &str, macs: &[String], state: StreamState, extra: Option<AnyElement>, cx: &App) -> Div {
-    let p = *cx.palette();
-    // Which device is in use (issue #86 round 8), as the sidebar's dot;
-    // never red here, it looked like recording (issue #86)
-    let state = if state == StreamState::Error { StreamState::Idle } else { state };
-    let name = if name.is_empty() { t("device.name_unknown") } else { name.to_owned() };
-    div()
-        .flex()
-        // A narrow window: the summary, the EQ and "Connect first with" go
-        // under the name instead of over it
-        .flex_wrap()
-        .items_center()
-        .gap(theme::S3)
-        // A line between the device and its codecs
-        .pb(theme::S3)
-        .border_b_1()
-        .border_color(p.border)
-        .child(
-            div()
-                .id(SharedString::from(format!("dot-{key}")))
-                .role(Role::Image)
-                .aria_label(state_label(state))
-                .tooltip(crate::ui::stream::tip(state_label(state)))
-                .child(dot(state_colors(state, &p).0).size(px(10.))),
-        )
-        .child(div().flex_none().text_color(p.text_2).child(icon(IconName::Headphones).size(px(24.))))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_baseline()
-                .gap_x(theme::S2)
-                .flex_1()
-                // As wide as a name and its address need before what is
-                // beside it wraps
-                .min_w(px(HEAD_NAME_MIN))
-                // A long name ends in "…" instead of running over the EQ
-                .child(
-                    div().min_w_0().truncate().text_size(theme::FS_LARGE).font_weight(FontWeight::SEMIBOLD).child(name),
-                )
-                .when(!macs.is_empty(), |d| {
-                    d.child(div().text_color(p.text_2).child(format!("({})", macs.join(", "))))
-                }),
-        )
-        .children(extra)
 }
 
 // ---- one device -------------------------------------------------------------------
@@ -1389,18 +1407,6 @@ impl DeviceCodecs {
     }
 
     // ---- drawing ----
-
-    fn head(&self, e: &AudioEntry, state: StreamState, cx: &App) -> Div {
-        // No "Paired": that is the Audio Devices page's (issue #86); LE
-        // Audio: that tag alone
-        let tags = div()
-            .flex()
-            .gap(theme::S1)
-            .when(e.device.audio && !e.le_audio, |d| d.child(tag(t("device.tag_audio"), cx)))
-            .when(e.le_audio, |d| d.child(tag(t(ui_model::view::devices::le_tag(&e.device)), cx)));
-        let extra = div().flex().items_center().gap(theme::S4).child(eq_head(&[e], e, cx)).child(tags);
-        device_head(&self.key, &e.name, &device_macs(&[e]), state, Some(extra.into_any_element()), cx)
-    }
 
     /// A part of a device saved on both sides: "Classic Bluetooth" or "LE
     /// Audio", with its switch in Both modes (its tag otherwise)
@@ -1998,7 +2004,6 @@ impl Render for DeviceCodecs {
         let Some(snap) = self.core.read(cx).snap().cloned() else { return div() };
         let snap = &snap;
         let Some(e) = self.current.clone() else { return div() };
-        let state = entry_state(snap, &e);
         // A device saved on both sides: a part of the device's card (Codecs
         // draws its name once above both parts)
         let part = codecs_entries(snap).iter().any(|x| x.address == e.address && x.le_audio != e.le_audio);
@@ -2056,7 +2061,7 @@ impl Render for DeviceCodecs {
                 .child(self.part_head(snap, &e, cx))
                 .child(body);
         }
-        ui::card(cx).min_w_0().child(self.head(&e, state, cx)).child(body)
+        body
     }
 }
 
