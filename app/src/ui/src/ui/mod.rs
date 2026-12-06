@@ -617,7 +617,7 @@ pub fn section(title: impl Into<SharedString>, actions: Option<AnyElement>, cx: 
 
 /// A screen: its heading, then its cards, scrolling as one
 pub fn page(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Page {
-    Page { id: id.into(), title: title.into(), children: Vec::new(), scroll: None, footer: None }
+    Page { id: id.into(), title: title.into(), children: Vec::new(), scroll: None, header_action: None, footer: None }
 }
 
 /// What [`page`] makes; add the cards with `.child(..)`
@@ -627,10 +627,16 @@ pub struct Page {
     title: SharedString,
     children: Vec<AnyElement>,
     scroll: Option<ScrollHandle>,
+    header_action: Option<AnyElement>,
     footer: Option<AnyElement>,
 }
 
 impl Page {
+    pub fn header_action(mut self, action: impl IntoElement) -> Self {
+        self.header_action = Some(action.into_any_element());
+        self
+    }
+
     /// Scrolls with `handle` (the screen's own, for a ScrollAnchor in it)
     /// instead of one the page keeps
     pub fn scroll(mut self, handle: ScrollHandle) -> Self {
@@ -685,10 +691,21 @@ impl RenderOnce for Page {
                     .child(reveal_presses(&scroll))
                     .child(
                         div()
-                            .font_family(theme::FONT_DISPLAY)
-                            .text_size(theme::FS_PAGE)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(text(self.title)),
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(theme::S3)
+                            .pb(theme::S1)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .font_family(theme::FONT_DISPLAY)
+                                    .text_size(theme::FS_PAGE)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(text(self.title)),
+                            )
+                            .children(self.header_action),
                     )
                     .children(self.children),
             )

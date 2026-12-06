@@ -67,6 +67,28 @@ pub fn shown_name(a: &AdapterInfo, cx: &App) -> String {
     }
 }
 
+/// Which host can use this radio with its current driver.
+pub(super) fn adapter_owner(driver: DriverKind, cx: &App) -> Option<Div> {
+    let p = cx.palette();
+    let (name, fill) = match driver {
+        DriverKind::Winusb => ("BlueCaster", theme::mix(p.surface_2, p.accent_fill, 0.18)),
+        DriverKind::Bluetooth => ("Windows", p.surface_3),
+        DriverKind::Other | DriverKind::None => return None,
+    };
+    Some(
+        div()
+            .flex_none()
+            .px(theme::S2)
+            .py(px(2.))
+            .rounded(theme::RADIUS)
+            .bg(fill)
+            .text_size(theme::FS_SMALL)
+            .text_color(p.text)
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(name),
+    )
+}
+
 /// A dialog to give the adapter a name of its own (two can share Windows'
 /// name, "Bluetooth Controller"); empty puts Windows' back
 fn open_rename(a: AdapterInfo, window: &mut Window, cx: &mut App) {
@@ -756,6 +778,7 @@ impl Adapter {
             .gap(theme::S2)
             .child(name)
             .child(rename)
+            .children(adapter_owner(a.driver, cx))
             .when(active, |d| {
                 d.child(tag(key_id("active", id), t("ui.adapter.active"), Some(TagStatus::Good), None, cx))
             })
@@ -798,7 +821,18 @@ impl Adapter {
             .flex()
             .items_start()
             .gap(theme::S3)
-            .child(div().flex_none().mt(px(2.)).text_color(p.text_2).child(icon(IconName::UsbStick).size(px(24.))))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(44.))
+                    .rounded(theme::RADIUS)
+                    .bg(if active { theme::mix(p.surface, p.accent_fill, 0.20) } else { p.surface_2 })
+                    .text_color(p.text)
+                    .child(icon(IconName::UsbStick).size(px(24.))),
+            )
             .child(div().flex().flex_col().flex_1().min_w_0().gap(px(2.)).child(title).child(ids))
             .when_some(use_button, |d, b| d.child(div().flex_none().child(b)));
 
@@ -934,8 +968,8 @@ impl Adapter {
             });
 
         ui::card(cx)
-            // The adapter BlueCaster has open
-            .when(active, |d| d.border_color(p.accent_fill))
+            .gap(theme::S4)
+            .when(active, |d| d.border_color(theme::mix(p.border, p.accent_fill, 0.65)))
             .child(head)
             .child(div().flex().flex_wrap().gap(theme::S3).child(driver_box).child(firmware_box))
     }

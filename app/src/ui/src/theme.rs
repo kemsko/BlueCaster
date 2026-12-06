@@ -1,8 +1,6 @@
-//! Dark / light / system, and the colours of the screens: Windows 11's look.
+//! The window palette, spacing and type for dark, light and system themes.
 //!
-//! - Greys: Windows 11's neutral ones (the Settings app's): the window
-//!   #202020 / #F3F3F3, cards a step lighter with a hairline, controls a
-//!   quiet fill with a 1 px outline.
+//! - Cool neutrals distinguish the navigation, page, cards and controls.
 //! - Controls take the Windows accent colour, as Windows' own do (issue
 //!   #86): the Connect button, strong buttons, switches, sliders and what is
 //!   selected. `accent_fill` is AccentDark1 on light and AccentLight2 on dark
@@ -10,10 +8,9 @@
 //! - The bitpool chart keeps two hues of its own (`chart_1`, `chart_2`).
 //! - Status colours: good #34D399, warning #FBBF24, error #F87171 (in light
 //!   mode text uses darker shades of the same hues for WCAG AA contrast).
-//! - Type: 13 / 15 / 17 / 21 / 30 px in the system's UI font, tabular
+//! - Type: 13 / 15 / 17 / 21 / 32 px in the system's UI font, tabular
 //!   numerals for numbers that change.
-//! - Shape: Windows 11's: controls 4 px, cards 8 px; 4 px spacing grid; 1 px
-//!   borders, no shadows.
+//! - Controls and cards use a 4 px spacing grid and thin borders.
 //!
 //! [`Palette`] is what the screens draw with (`cx.palette()`); the component
 //! library's own theme is set from it, so its controls match.
@@ -27,7 +24,7 @@ pub const FS_SMALL: Pixels = px(13.);
 pub const FS_BODY: Pixels = px(15.);
 pub const FS_LARGE: Pixels = px(17.);
 pub const FS_TITLE: Pixels = px(21.);
-pub const FS_PAGE: Pixels = px(30.);
+pub const FS_PAGE: Pixels = px(32.);
 
 /// Spacing (the 4 px grid: --s1 .. --s8)
 pub const S1: Pixels = px(4.);
@@ -38,9 +35,9 @@ pub const S5: Pixels = px(20.);
 pub const S6: Pixels = px(24.);
 pub const S8: Pixels = px(32.);
 
-/// Corner radius of controls and of cards (Windows 11's)
-pub const RADIUS: Pixels = px(4.);
-pub const RADIUS_CARD: Pixels = px(8.);
+/// Corner radius of controls and cards
+pub const RADIUS: Pixels = px(8.);
+pub const RADIUS_CARD: Pixels = px(14.);
 
 /// The system's UI font, as Windows' own windows use (Segoe UI; Yu Gothic
 /// UI on a Japanese Windows)
@@ -109,18 +106,18 @@ impl Palette {
         if dark {
             Palette {
                 dark,
-                bg: hex(0x202020),
-                bg_nav: hex(0x202020),
-                surface: hex(0x2b2b2b),
-                surface_2: hex(0x343434),
-                surface_3: hex(0x3d3d3d),
-                border: hex(0x383838),
-                border_strong: hex(0x4a4a4a),
-                text: hex(0xffffff),
-                text_2: hex(0xc5c5c5),
-                text_3: hex(0x9a9a9a),
-                strong_bg: hex(0xffffff),
-                strong_fg: hex(0x202020),
+                bg: hex(0x111722),
+                bg_nav: hex(0x0d121c),
+                surface: hex(0x1b2432),
+                surface_2: hex(0x263244),
+                surface_3: hex(0x344359),
+                border: hex(0x324055),
+                border_strong: hex(0x506078),
+                text: hex(0xf2f6ff),
+                text_2: hex(0xc5d0e1),
+                text_3: hex(0x9aaac0),
+                strong_bg: hex(0xf2f6ff),
+                strong_fg: hex(0x111722),
                 accent_fill: accent.unwrap_or(hex(0x60cdff)),
                 on_accent: hex(0x000000),
                 disabled_text: rgba(0xffffff5c).into(),
@@ -143,17 +140,17 @@ impl Palette {
             let (good_text, warn_text, bad_text) = (hex(0x047857), hex(0x92400e), hex(0xb91c1c));
             Palette {
                 dark,
-                bg: hex(0xf3f3f3),
-                bg_nav: hex(0xf3f3f3),
-                surface: hex(0xfbfbfb),
-                surface_2: hex(0xececec),
-                surface_3: hex(0xe2e2e2),
-                border: hex(0xe5e5e5),
-                border_strong: hex(0xcccccc),
-                text: hex(0x1b1b1b),
-                text_2: hex(0x5c5c5c),
-                text_3: hex(0x6b6b6b),
-                strong_bg: hex(0x1b1b1b),
+                bg: hex(0xf2f5fa),
+                bg_nav: hex(0xe8eef7),
+                surface: hex(0xffffff),
+                surface_2: hex(0xecf1f8),
+                surface_3: hex(0xdfe7f3),
+                border: hex(0xd6dfea),
+                border_strong: hex(0xb2c1d5),
+                text: hex(0x192638),
+                text_2: hex(0x465773),
+                text_3: hex(0x566782),
+                strong_bg: hex(0x192638),
                 strong_fg: hex(0xffffff),
                 accent_fill: accent.unwrap_or(hex(0x005fb8)),
                 on_accent: hex(0xffffff),

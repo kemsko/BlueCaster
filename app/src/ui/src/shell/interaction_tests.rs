@@ -173,6 +173,18 @@ fn tab_reaches_every_control_of_home(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn home_offers_the_saved_devices_codec_before_connecting(cx: &mut TestAppContext) {
+    let (mut h, w) = open(cx, RouteName::Home);
+    h.edit(cx, |s| {
+        let mut headphones = device(ADDR, "Test Phones");
+        headphones["codecs"] = json!(["lhdcv5", "aac", "sbc"]);
+        s["devices"] = json!([headphones]);
+    });
+    let visible = controls(&mut h, cx, w);
+    assert!(visible.iter().any(|path| path.contains("codec-")), "visible controls: {visible:?}");
+}
+
+#[gpui_kit::test]
 fn tab_reaches_every_control_of_codecs(cx: &mut TestAppContext) {
     check_tab_round(RouteName::Codecs, cx);
 }

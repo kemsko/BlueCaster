@@ -238,67 +238,55 @@ impl Render for Home {
         });
         let entries = audio_entries(&snap);
 
+        let add_device = |id, kind| {
+            ui::button(id, t("ui.home.add_device"), kind)
+                .icon(icon(IconName::Add))
+                .on_click(|_, _, cx| app::navigate(RouteName::Devices, cx))
+        };
         let devices = if entries.is_empty() {
             ui::card(cx)
                 .items_center()
+                .gap(theme::S4)
                 .py(theme::S8)
                 .px(theme::S4)
-                .text_color(p.text_2)
-                .child(icon(IconName::Headphones).size(px(40.)))
-                .child(div().child(t("ui.home.no_device")))
                 .child(
-                    ui::button("home-add-first", t("ui.home.add_device"), ButtonKind::Strong)
-                        .icon(icon(IconName::Add))
-                        .on_click(|_, _, cx| app::navigate(RouteName::Devices, cx)),
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(64.))
+                        .rounded(theme::RADIUS_CARD)
+                        .bg(theme::mix(p.surface, p.accent_fill, 0.16))
+                        .child(icon(IconName::Headphones).size(px(30.))),
                 )
+                .child(div().text_center().text_color(p.text_2).child(t("ui.home.no_device")))
+                .child(add_device("home-add-first", ButtonKind::Strong))
                 .into_any_element()
         } else {
-            // A card per device side by side, at least 20rem wide, as many
-            // to a row as fit the window's width (`.home-devices`' grid)
-            let cell = || div().flex().flex_col().flex_grow(1.).flex_shrink(1.).flex_basis(px(320.)).min_w_0();
-            // The space between the rows is under each card, not a gap of
-            // the rows: a row of empty cells alone takes no height
-            let mut items: Vec<AnyElement> =
-                self.cards.iter().map(|c| cell().mb(theme::S4).child(c.clone()).into_any_element()).collect();
-            // A lone card does not stretch over the page (issue #86)
-            if offers_add(&entries) {
-                items.push(
-                    cell()
-                        .mb(theme::S4)
-                        .child(
-                            ui::button("home-add", t("ui.home.add_device"), ButtonKind::Subtle)
-                                .flex_1()
-                                .w_full()
-                                .min_h(px(64.))
-                                .p(theme::S4)
-                                // An empty place, not a card: dashed and unfilled
-                                .icon(icon(IconName::Add))
-                                .border_1()
-                                .border_dashed()
-                                .border_color(p.border_strong)
-                                .rounded(theme::RADIUS_CARD)
-                                .text_color(p.text_2)
-                                .on_click(|_, _, cx| app::navigate(RouteName::Devices, cx)),
-                        )
-                        .into_any_element(),
-                );
-            }
-            // Empty cells keep the last row's cards as wide as the others
-            // (up to sixteen to a row)
-            let fillers = items.len().saturating_sub(1).min(15);
+            let max_width = if entries.len() == 1 { px(680.) } else { px(520.) };
             div()
                 .flex()
                 .flex_wrap()
-                .gap_x(theme::S4)
-                .mb(-theme::S4)
+                .gap(theme::S4)
                 .w_full()
-                .children(items)
-                .children((0..fillers).map(|_| cell().h(px(0.))))
+                .children(self.cards.iter().map(|card| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_grow(1.)
+                        .flex_shrink(1.)
+                        .flex_basis(px(344.))
+                        .min_w_0()
+                        .max_w(max_width)
+                        .child(card.clone())
+                }))
                 .into_any_element()
         };
 
-        ui::page("home", t("ui.nav.home"))
-            .children(v1_running(cx))
+        let page = ui::page("home", t("ui.nav.home"));
+        let page =
+            if offers_add(&entries) { page.header_action(add_device("home-add", ButtonKind::Default)) } else { page };
+        page.children(v1_running(cx))
             .children(adapter_hung(cx))
             .children(
                 error.map(|HomeError { code, message }| error_panel("home-error", code.as_deref(), &message, None, cx)),
@@ -423,9 +411,9 @@ impl Render for DeviceCard {
             SharedString::from(format!("ring-{key}")),
             card.state,
             if card.live { stream.volume } else { None },
-            88.,
+            64.,
             false,
-            icon(IconName::Headphones).size(px(35.)),
+            icon(IconName::Headphones).size(px(26.)),
             cx,
         );
         // Earbuds that report each bud and the case (AirPods), and their
@@ -440,7 +428,7 @@ impl Render for DeviceCard {
         let name = div()
             .id(SharedString::from(format!("name-{key}")))
             .font_family(theme::FONT_DISPLAY)
-            .text_size(px(22.))
+            .text_size(px(26.))
             .font_weight(FontWeight::SEMIBOLD)
             .line_height(relative(1.2))
             .line_clamp(2)
@@ -455,6 +443,7 @@ impl Render for DeviceCard {
             .items_center()
             .gap(theme::S2)
             .min_w_0()
+            .text_size(theme::FS_SMALL)
             // Each bud and the case, when the earbuds report them, go on a
             // row of their own below (#595)
             .when(card.battery && !has_buds, |d| {
@@ -490,6 +479,10 @@ impl Render for DeviceCard {
                 )
             })
             .flatten();
+        let codec = codec.or_else(|| {
+            (!card.live && (entry.le_audio || !model::codec_picker(&snap, &entry).choices.is_empty()))
+                .then(|| codec_picker(&entry, cx))
+        });
         let mic = card.live.then(|| mic_row(&entry, cx)).flatten();
         // The application it captures is not playing yet, or another app
         // holds the device exclusively (the source is chosen on Audio
@@ -506,18 +499,7 @@ impl Render for DeviceCard {
                 .child(div().flex_none().child(icon(IconName::Warning).small()))
                 .child(div().min_w_0().truncate().child(w.clone()))
         });
-        let info = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .gap(theme::S2)
-            .child(name)
-            .child(state_line)
-            .children(codec)
-            // Close under the codec's details, as their two lines are (issue #86)
-            .children(mic.map(|m| div().mt(theme::S1 - theme::S2).child(m)))
-            .children(waiting);
+        let info = div().flex().flex_col().flex_1().min_w_0().gap(theme::S2).child(name).child(state_line);
 
         let link = self.link.as_ref().map(|(quality, spark)| {
             div()
@@ -531,22 +513,62 @@ impl Render for DeviceCard {
         });
 
         let button = connect_button(SharedString::from(format!("connect-{key}")), card.state, card.running, true)
-            .h(px(44.))
+            .h(px(42.))
             .rounded(theme::RADIUS)
-            .text_size(theme::FS_LARGE)
             .loading(self.busy)
-            .disabled(self.busy)
+            .disabled(self.busy || (!card.running && codec_saving(&key, None)))
             .on_click(cx.listener(|this, _, _, cx| this.press(cx)));
+
+        let header_fill = theme::mix(p.surface, p.accent_fill, if card.running { 0.16 } else { 0.07 });
 
         ui::card(cx)
             .h_full()
-            .p(theme::S5)
+            .p(theme::S2)
+            .gap(theme::S2)
             .min_w_0()
-            .child(div().flex().items_center().gap(theme::S4).min_w_0().child(ring).child(info))
-            .children(earbuds)
-            .child(self.volume.clone())
-            .children(link)
-            .child(div().mt_auto().child(button))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme::S4)
+                    .min_w_0()
+                    .p(theme::S4)
+                    .rounded(theme::RADIUS)
+                    .bg(header_fill)
+                    .child(ring)
+                    .child(info),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(theme::S3)
+                    .p(theme::S3)
+                    .when_some(codec, |d, codec| {
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(theme::S1)
+                                .child(
+                                    div()
+                                        .text_size(theme::FS_SMALL)
+                                        .text_color(p.text_2)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(t("quality.codec")),
+                                )
+                                .child(codec),
+                        )
+                    })
+                    .children(mic)
+                    .children(waiting)
+                    .children(earbuds)
+                    .child(self.volume.clone())
+                    .children(link)
+                    .child(div().mt_auto().pt(theme::S3).border_t_1().border_color(p.border).child(button)),
+            )
             .into_any_element()
     }
 }

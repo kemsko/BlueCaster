@@ -45,7 +45,9 @@ use ui_model::view::setup::{
 use crate::app::{self, RouteName};
 use crate::core::Core;
 use crate::host;
-use crate::screens::adapter::{adapter_ids, adapter_ids_hint, adapter_supported, driver_text, shown_name, tag};
+use crate::screens::adapter::{
+    adapter_ids, adapter_ids_hint, adapter_owner, adapter_supported, driver_text, shown_name, tag,
+};
 use crate::screens::settings::{battery_low_choice, theme_choice};
 use crate::theme::{self, ActivePalette as _};
 use crate::ui::cable_notes::cable_notes;
@@ -252,10 +254,9 @@ impl Setup {
                 let on = chosen.as_deref() == Some(a.instance_id.as_str());
                 let ok = adapter_supported(&a);
                 let id = a.instance_id.clone();
-                // One BlueCaster cannot use is listed, not chosen (issue #86)
                 div()
                     .when(i > 0, |d| d.border_t_1().border_color(p.border))
-                    .when(on, |d| d.bg(p.surface_2))
+                    .when(on, |d| d.bg(theme::mix(p.surface, p.accent_fill, 0.13)))
                     .when(ok && !on, |d| d.hover(|s| s.bg(p.surface_2)))
                     .relative()
                     .child(
@@ -263,7 +264,7 @@ impl Setup {
                             .w_full()
                             .items_center()
                             .px(theme::S3)
-                            .py(theme::S2)
+                            .py(theme::S3)
                             .checked(on)
                             .disabled(!ok)
                             .accessibility_label(shown_name(&a, cx))
@@ -282,7 +283,7 @@ impl Setup {
                     .flex_col()
                     .border_1()
                     .border_color(p.border)
-                    .rounded(theme::RADIUS)
+                    .rounded(theme::RADIUS_CARD)
                     .max_h(px(256.))
                     .overflow_y_scrollbar()
                     .children(rows)
@@ -554,12 +555,10 @@ impl Setup {
                 div()
                     .flex()
                     .items_center()
-                    .gap(theme::S2)
-                    .px(theme::S3)
-                    .py(theme::S2)
+                    .p(theme::S3)
+                    .bg(theme::mix(p.surface, p.accent_fill, 0.10))
                     .border_1()
-                    .border_dashed()
-                    .border_color(p.border_strong)
+                    .border_color(theme::mix(p.border, p.accent_fill, 0.45))
                     .rounded(theme::RADIUS)
                     .child(adapter_line(&a, false, cx)),
             )
@@ -867,23 +866,20 @@ impl Setup {
         let p = *cx.palette();
         div().flex().gap(theme::S2).children(STEP_KEYS.iter().enumerate().map(|(i, key)| {
             let (on, done) = (i == self.step, i < self.step);
-            let (line, color) = if on {
-                (p.accent_fill, p.text)
-            } else if done {
-                (p.text_2, p.text_2)
-            } else {
-                (p.border, p.text_3)
-            };
+            let fill = if on { theme::mix(p.surface, p.accent_fill, 0.15) } else { p.surface };
             div()
                 .flex()
                 .flex_1()
                 .min_w_0()
                 .items_center()
                 .gap(theme::S2)
-                .pt(theme::S2)
-                .border_t_2()
-                .border_color(line)
-                .text_color(color)
+                .px(theme::S2)
+                .py(theme::S2)
+                .rounded(theme::RADIUS)
+                .bg(fill)
+                .border_1()
+                .border_color(if on { theme::mix(p.border, p.accent_fill, 0.6) } else { p.border })
+                .text_color(if on { p.text } else { p.text_2 })
                 .text_size(theme::FS_SMALL)
                 .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .child(
@@ -892,10 +888,10 @@ impl Setup {
                         .flex_none()
                         .items_center()
                         .justify_center()
-                        .size(px(20.))
+                        .size(px(22.))
                         .rounded_full()
-                        .border_1()
-                        .border_color(color)
+                        .bg(if on { p.accent_fill } else { p.surface_2 })
+                        .text_color(if on { p.on_accent } else { p.text_2 })
                         .map(|d| {
                             if done {
                                 d.child(icon(IconName::Checkmark).small())
@@ -965,7 +961,17 @@ fn adapter_line(a: &AdapterInfo, dim: bool, cx: &App) -> Div {
         .min_w_0()
         .items_center()
         .gap(theme::S3)
-        .child(div().flex_none().child(icon(IconName::UsbStick)))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(36.))
+                .rounded(theme::RADIUS)
+                .bg(p.surface_2)
+                .child(icon(IconName::UsbStick)),
+        )
         .child(
             div()
                 .flex()
@@ -973,7 +979,15 @@ fn adapter_line(a: &AdapterInfo, dim: bool, cx: &App) -> Div {
                 .flex_1()
                 .min_w_0()
                 .when(dim, |d| d.opacity(0.6))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(shown_name(a, cx)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(theme::S2)
+                        .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).child(shown_name(a, cx)))
+                        .children(adapter_owner(a.driver, cx)),
+                )
                 .child(ids_line),
         )
         .child(tag(
@@ -1044,7 +1058,7 @@ impl Render for Setup {
                             .flex()
                             .items_center()
                             .gap(theme::S4)
-                            .child(img(self.icon.clone()).size(px(32.)).flex_none())
+                            .child(img(self.icon.clone()).size(px(44.)).flex_none())
                             .child(
                                 div()
                                     .flex()
@@ -1053,7 +1067,7 @@ impl Render for Setup {
                                     .child(
                                         div()
                                             .font_family(theme::FONT_DISPLAY)
-                                            .text_size(theme::FS_TITLE)
+                                            .text_size(theme::FS_PAGE)
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(t("ui.setup.wizard_title")),
                                     )

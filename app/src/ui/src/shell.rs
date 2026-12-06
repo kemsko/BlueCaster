@@ -31,8 +31,8 @@ const NAV: [(RouteName, IconName, &str); 9] = [
 ];
 
 /// Below this width the navigation shows icons only, unless opened
-const NARROW: f32 = 960.;
-const NAV_WIDTH: f32 = 240.;
+const NARROW: f32 = 840.;
+const NAV_WIDTH: f32 = 216.;
 const NAV_COLLAPSED: f32 = 52.;
 
 pub struct MainWindow {
@@ -157,6 +157,16 @@ impl MainWindow {
         let collapsed = narrow && self.collapsed.unwrap_or(true);
         let current = self.state.read(cx).route.name;
         let toggle = t("ui.nav.toggle");
+        let brand = div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(32.))
+            .flex_none()
+            .rounded(theme::RADIUS)
+            .bg(p.accent_fill)
+            .text_color(p.on_accent)
+            .child(icon(IconName::Pulse).size(px(20.)));
         div()
             .id("nav")
             .flex()
@@ -171,6 +181,19 @@ impl MainWindow {
             .border_r_1()
             .border_color(p.border)
             .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme::S3)
+                    .px(theme::S1)
+                    .pt(theme::S1)
+                    .pb(theme::S3)
+                    .child(brand)
+                    .when(!collapsed, |d| {
+                        d.child(div().font_weight(FontWeight::SEMIBOLD).text_size(theme::FS_LARGE).child("BlueCaster"))
+                    }),
+            )
             .when(narrow, |d| {
                 d.child(div().flex().pb(theme::S2).child(
                     ui::icon_button("nav-toggle", IconName::Navigation, toggle).on_click(cx.listener(
@@ -202,14 +225,13 @@ impl MainWindow {
                         .flex()
                         .items_center()
                         .gap(theme::S3)
-                        .h(px(36.))
+                        .h(px(40.))
                         .px(theme::S3)
                         .rounded(theme::RADIUS)
                         .cursor_pointer()
                         .text_color(if on { p.text } else { p.text_2 })
                         .when(on, |d| {
-                            d.bg(p.surface_2).font_weight(FontWeight::SEMIBOLD).child(
-                                // Windows' selection mark at the item's left
+                            d.bg(theme::mix(p.surface, p.accent_fill, 0.14)).font_weight(FontWeight::SEMIBOLD).child(
                                 div()
                                     .absolute()
                                     .left_0()
@@ -232,7 +254,7 @@ impl MainWindow {
                 }),
             ))
             .child(screens::status::capture_sign(collapsed, cx))
-            .child(screens::status::status_pills(collapsed, cx))
+            .when(current != RouteName::Home, |nav| nav.child(screens::status::status_pills(collapsed, cx)))
     }
 }
 
