@@ -931,14 +931,26 @@ impl DevicePicker {
                     let (address, _) = ui_model::profile::side_in_use(snap)?;
                     (snap.stream.state != StreamState::Error
                         && addresses.iter().any(|a| a.eq_ignore_ascii_case(&address)))
-                    .then_some(snap.stream.state)
+                    .then_some(&snap.stream)
                 });
                 let status = match connection {
-                    Some(state) => {
+                    Some(stream) => {
+                        let state = stream.state;
                         tag(super::stream::state_label(state), cx).text_color(super::stream::state_colors(state, &p).0)
                     }
                     None => tag(t("device.tag_saved"), cx),
                 };
+                let battery = connection.filter(|stream| stream.state == StreamState::Streaming);
+                let total = battery.and_then(|stream| stream.battery).map(|level| {
+                    super::stream::battery_level(
+                        SharedString::from(format!("devices-battery-{key}")),
+                        Some(level),
+                        false,
+                        cx,
+                    )
+                });
+                let sides =
+                    battery.and_then(|stream| super::stream::bud_batteries(&format!("devices-{key}"), stream, cx));
                 let header = div()
                     .flex()
                     .flex_col()
@@ -968,7 +980,18 @@ impl DevicePicker {
                                 }
                             })),
                     )
-                    .child(div().px(theme::S2).pb(theme::S1).child(status));
+                    .child(
+                        div()
+                            .px(theme::S2)
+                            .pb(theme::S1)
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(theme::S2)
+                            .child(status)
+                            .children(total),
+                    )
+                    .when_some(sides, |d, sides| d.child(div().px(theme::S2).pb(theme::S1).child(sides)));
                 (header, Some(actions))
             } else {
                 (
