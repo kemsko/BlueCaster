@@ -7,8 +7,8 @@
 //! `--quick-settings` opens it above Quick Settings, which just opened.
 
 #![forbid(unsafe_code)]
-// No console window in release builds
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The windowed app does not need a console in debug or release builds.
+#![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod app;
 mod core;
