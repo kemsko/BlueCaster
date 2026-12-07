@@ -1400,6 +1400,7 @@
   "ui.setup.selected_adapter": "Вибраний адаптер",
   "ui.setup.step_general": "Загальні параметри",
   "ui.setup.wizard_title": "Майстер налаштування",
+  "ui.flyout.windows_output": "Вивід Windows",
   "ui.flyout.open_app": "Відкрити BlueCaster",
   "ipc.error.not_connected": "Немає з'єднання з ядром BlueCaster",
   "ipc.error.disconnected": "З'єднання з ядром BlueCaster втрачено",

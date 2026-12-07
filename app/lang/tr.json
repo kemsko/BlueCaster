@@ -1400,6 +1400,7 @@
   "ui.setup.selected_adapter": "Seçilen bağdaştırıcı",
   "ui.setup.step_general": "Genel ayarlar",
   "ui.setup.wizard_title": "Kurulum sihirbazı",
+  "ui.flyout.windows_output": "Windows çıkışı",
   "ui.flyout.open_app": "BlueCaster'ı aç",
   "ipc.error.not_connected": "BlueCaster çekirdeğine bağlı değil",
   "ipc.error.disconnected": "BlueCaster çekirdeğiyle bağlantı kesildi",

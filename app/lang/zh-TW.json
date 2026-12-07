@@ -1400,6 +1400,7 @@
   "ui.setup.selected_adapter": "所選介面卡",
   "ui.setup.step_general": "一般設定",
   "ui.setup.wizard_title": "設定精靈",
+  "ui.flyout.windows_output": "Windows 輸出",
   "ui.flyout.open_app": "開啟 BlueCaster",
   "ipc.error.not_connected": "未連線到 BlueCaster 核心",
   "ipc.error.disconnected": "與 BlueCaster 核心的連線已中斷",

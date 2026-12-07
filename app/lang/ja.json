@@ -1400,6 +1400,7 @@
   "ui.setup.selected_adapter": "選択したアダプター",
   "ui.setup.step_general": "全般設定",
   "ui.setup.wizard_title": "セットアップウィザード",
+  "ui.flyout.windows_output": "Windows の出力",
   "ui.flyout.open_app": "BlueCaster を開く",
   "ipc.error.not_connected": "BlueCaster のコアに接続していません",
   "ipc.error.disconnected": "BlueCaster のコアとの接続が切れました",

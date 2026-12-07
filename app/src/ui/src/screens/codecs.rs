@@ -95,7 +95,7 @@ use crate::app::{self, RouteName};
 use crate::core::Core;
 use crate::theme::{self, ActivePalette as _};
 use crate::ui::codec_cards::{
-    Act, CardActions, CardSpec, CardState, DraggedCodec, SettingsInput, card_min_w, codec_card, open_codec_settings,
+    Act, CARD_MIN_W, CardActions, CardSpec, CardState, DraggedCodec, SettingsInput, codec_card, open_codec_settings,
     value_box,
 };
 use crate::ui::device_picker::tag;
@@ -1580,7 +1580,7 @@ impl DeviceCodecs {
         let mut cells = Vec::new();
         for c in &view.cards {
             let id = c.id;
-            let spec = CardSpec { id, name: t(c.label).into(), bars: c.bars };
+            let spec = CardSpec { id, name: t(c.label).into() };
             let focus = self.focus.entry(id).or_insert_with(|| cx.focus_handle()).clone();
             let state = CardState {
                 selected: c.selected,
@@ -1591,6 +1591,7 @@ impl DeviceCodecs {
                 dragging: self.dragging == Some(id),
                 focused: !locked && !auto && focus.is_focused(window),
                 corner_check: true,
+                selection_check: false,
             };
             let (w1, w2, w3, w4) = (weak.clone(), weak.clone(), weak.clone(), weak.clone());
             let actions = CardActions {
@@ -1709,7 +1710,7 @@ impl DeviceCodecs {
             .iter()
             .map(|(c, support)| {
                 let card = *c;
-                let spec = CardSpec { id: c.id, name: t(c.label).into(), bars: Some(c.bars) };
+                let spec = CardSpec { id: c.id, name: t(c.label).into() };
                 let check = match (&snap, &le_entry) {
                     (Some(s), Some(e)) if ui_model::view::home::LE_CHOICES.contains(&c.id) => {
                         Some(self.home_check(s, e, c.id))
@@ -1722,6 +1723,7 @@ impl DeviceCodecs {
                     read_only: read_only || pick.is_none(),
                     support: *support,
                     corner_check: check.is_some(),
+                    selection_check: check.is_none(),
                     ..CardState::default()
                 };
                 let (pick, on_locked) = (pick.clone(), on_locked.clone());
@@ -2009,7 +2011,7 @@ impl Render for DeviceCodecs {
         if self.dragging.is_some() && !cx.has_active_drag() {
             self.end_drag(cx);
         }
-        self.card_min_w = card_min_w(window);
+        self.card_min_w = CARD_MIN_W;
         let Some(snap) = self.core.read(cx).snap().cloned() else { return div() };
         let snap = &snap;
         let Some(e) = self.current.clone() else { return div() };

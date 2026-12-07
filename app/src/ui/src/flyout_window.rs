@@ -28,15 +28,14 @@ const FLYOUT_MARGIN: f32 = 12.;
 /// The flyout's width, and its height until its page says how tall it is
 /// (issue #86: no empty space under the controls)
 const FLYOUT_WIDTH: f32 = 360.;
-const FLYOUT_HEIGHT: f32 = 340.;
+const FLYOUT_HEIGHT: f32 = 275.;
 /// The heights the flyout takes (logical pixels). The shortest page with a
 /// device (idle: ring, chooser, Connect) is 154 px; the minimum stays under
 /// it so that page gets no empty space
-const FLYOUT_MIN_HEIGHT: f32 = 150.;
+const FLYOUT_MIN_HEIGHT: f32 = 112.;
 const FLYOUT_MAX_HEIGHT: f32 = 560.;
 /// How long the flyout counts as opening after it was shown (#140).
-/// Meanwhile another click on the tray icon (a double click) does not close
-/// it, and losing the focus does not hide it: the taskbar can take the
+/// Meanwhile losing the focus does not hide it: the taskbar can take the
 /// focus back just after a click on the icon.
 const FLYOUT_OPENING: Duration = Duration::from_millis(800);
 /// How often the flyout checks on Quick Settings while it goes with them
@@ -50,6 +49,7 @@ struct Flyout {
     hwnd: isize,
     /// When the flyout was last shown
     opened: Option<Instant>,
+    last_tray_click: Option<Instant>,
     /// The flyout goes with Quick Settings, which are here (the cards other
     /// apps keep on them included)
     quick: Option<Panels>,
@@ -80,8 +80,16 @@ fn open(cx: &mut App) -> bool {
     false
 }
 
-/// A click on the tray icon: opens the flyout, or closes it when it is open
+/// A click toggles the flyout. A second tray click within Windows' double-click
+/// interval brings up the main window.
 pub fn toggle(cx: &mut App) {
+    let now = Instant::now();
+    let f = flyout(cx);
+    if f.last_tray_click.take().is_some_and(|at| now.duration_since(at) <= native::double_click_time()) {
+        crate::windows::show_main(None, true, cx);
+        return;
+    }
+    f.last_tray_click = Some(now);
     if !open(cx) {
         show(cx);
     } else if opening(cx) {
@@ -444,7 +452,8 @@ mod tests {
     use gpui_kit::test::TestWindowExt as _;
 
     use super::*;
-    use crate::testing::{Harness, snapshot};
+    use crate::testing::{Answer, Harness, device, profile, snapshot};
+    use serde_json::json;
 
     /// The flyout's page in a test window, known as the flyout
     fn open_flyout(cx: &mut TestAppContext) -> (Harness, AnyWindowHandle) {
@@ -458,6 +467,32 @@ mod tests {
 
     fn is_open(cx: &mut TestAppContext) -> bool {
         cx.update(open)
+    }
+
+    #[gpui_kit::test]
+    fn windows_output_targets_the_current_bluetooth_device_via_the_cable(cx: &mut TestAppContext) {
+        let address = "02:00:00:00:00:11";
+        let mut s = snapshot();
+        s["devices"] = json!([device(address, "Buds"), device("02:00:00:00:00:12", "Speaker")]);
+        s["profiles"] = json!([profile("Buds", address, "Buds", json!({}))]);
+        let mut h = Harness::start(cx, s);
+        h.answer("audio.devices", Answer::Ok(json!([])));
+        let (w, _) =
+            h.open_sized(cx, (FLYOUT_WIDTH, FLYOUT_HEIGHT), |window, cx| cx.new(|cx| FlyoutRoot::new(window, cx)));
+        h.on(cx, w, |window, cx| window.click("fly-windows-output", cx));
+        assert!(h.calls("profile.save").is_empty());
+        assert!(h.on(cx, w, |window, _| window.try_find("fly-cables").is_some()));
+
+        h.answer(
+            "audio.devices",
+            Answer::Ok(json!([{"id":"cable", "name":"CABLE Input", "is_virtual":true, "is_default":false}])),
+        );
+        h.on(cx, w, |window, cx| window.click("fly-windows-output", cx));
+        let p = h.last_saved();
+        assert_eq!(p["device_address"], address);
+        assert_eq!(p["capture_mode"], "virtual");
+        assert_eq!(p["audio_device_id"], "cable");
+        assert_eq!(p["auto_switch_device"], true);
     }
 
     #[gpui_kit::test]

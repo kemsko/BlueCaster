@@ -61,7 +61,6 @@ pub fn capture_sign_to<F: Fn(&mut App) + 'static>(collapsed: bool, on_open: F, c
 /// Always visible (design principle 2): each device and its state, and the
 /// codec and what it runs with for the one streaming, so other screens need
 /// no trip to Home (issue #86)
-/// Saved audio devices with separate navigation and connection actions.
 pub fn status_pills(collapsed: bool, cx: &App) -> impl IntoElement + use<> {
     let core = app::core(cx);
     let Some(snap) = core.read(cx).snap() else { return div() };
@@ -76,18 +75,22 @@ pub fn status_pills(collapsed: bool, cx: &App) -> impl IntoElement + use<> {
                 .ghost()
                 .w_full()
                 .h(px(34.))
+                .px(theme::S1)
                 .accessibility_label(format!("{} · {name}", t("ui.nav.settings")))
                 .tooltip(format!("{name} · {status}"))
                 .child(
                     div()
                         .flex()
+                        .w_full()
                         .items_center()
+                        .when(collapsed, |d| d.justify_center())
                         .min_w_0()
                         .gap(theme::S1)
                         .child(ui::product_photo::thumbnail(&entry.device.name, IconName::Headphones, 26.))
                         .when(!collapsed, |d| {
                             d.child(
                                 div()
+                                    .flex_1()
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)

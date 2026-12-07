@@ -28,6 +28,7 @@ ui-host.workspace = true
 raw-window-handle = "0.6"
 windows-version = "0.1"
 ureq = { version = "3.3", default-features = false, features = ["rustls", "win-system-proxy"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
 [dev-dependencies]
 # Headless windows driven by pointer, keyboard and wheel input (src/testing.rs)

@@ -1,45 +1,39 @@
-//! The tray flyout (360 wide): everyday control without the main window.
-//! As Home's card (issue #86): the ring, and beside it the device chooser
-//! in the title's place, battery and state (and headset mode in developer
-//! mode), the codec (chosen right there) and link quality;
-//! then the volume, the big Connect / Disconnect with "Open BlueCaster" beside it. No close
-//! button: the flyout hides on Escape and when it loses the focus. Its
-//! window is as tall as the page (issue #86: no empty space), so the page
-//! keeps its natural height (flyout_window.rs measures it).
+//! The tray flyout: the current device, Windows audio routing and quick connections.
+//! The window fits the page and hides on Escape or when it loses focus.
 //!
 //! Which parts show, the error shown and where a fix leads:
 //! `ui_model::view::flyout`, with the tests.
 
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, AsyncApp, Context, Div, Entity, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Styled as _, WeakEntity, Window, div, px,
 };
-use ipc::{ErrorInfo, StreamState};
+use ipc::{AudioDevice, ErrorInfo, Method, StreamState};
 use ui_model::i18n::{t, tm};
-use ui_model::profile::{audio_entries, entry_of};
-use ui_model::view::flyout::{FixTarget, FlyoutError, FlyoutParts, fix_target, flyout_error, flyout_parts};
-use ui_model::view::stream::{stream_active, stream_status_text};
+use ui_model::profile::{
+    AudioEntry, DeviceFields, audio_entries, entry_of, hifi_cable, is_hifi_cable, is_vb_cable, profiles_of, vb_cable,
+};
+use ui_model::view::devices::{device_profile_updates, first_device_profile};
+use ui_model::view::flyout::{FixTarget, FlyoutError, fix_target, flyout_error, flyout_parts};
+use ui_model::view::home::card_press;
+use ui_model::view::stream::{entry_state, stream_active, stream_status_text};
 
 use crate::app;
-use crate::core::{self, Core, WantKind};
+use crate::core::Core;
 use crate::screens::home::codec_picker;
 use crate::screens::status::capture_sign_to;
 use crate::shell;
 use crate::theme::{self, ActivePalette as _};
-use crate::ui::device_switcher::device_switcher;
 use crate::ui::mixer::MixerList;
 use crate::ui::stream::{
-    CodecBadge, ConnectButton, QualityIndicator, VolumeControl, adapter_drivers, battery_level, codec_badge,
-    copy_error, current_profile, dot, fix_for, fix_icon, is_app_fault, mic_row, report_error, ring_sized, run_fix,
-    state_colors,
+    ConnectButton, VolumeControl, adapter_drivers, battery_level, copy_error, current_profile, dot, fix_for, fix_icon,
+    is_app_fault, mic_row, report_error, ring_sized, run_fix, state_colors,
 };
 use crate::ui::{self, ButtonKind, IconName, icon};
 use crate::windows;
-
-/// The ring's size (`.fly-head .ring-small`: 3.5rem)
-const FLY_RING: f32 = 56.;
 
 /// Makes the flyout's page
 pub fn open(window: &mut Window, cx: &mut App) -> AnyView {
@@ -56,7 +50,9 @@ pub struct Flyout {
     core: Entity<Core>,
     connect: Entity<ConnectButton>,
     volume: Entity<VolumeControl>,
-    quality: Entity<QualityIndicator>,
+    advanced: bool,
+    busy: bool,
+    output_note: Option<bool>,
     /// While the mixer shows (developer mode's volume mixer, issue #223)
     mixer: Option<Entity<MixerList>>,
     /// A failed Connect / Disconnect
@@ -82,7 +78,6 @@ impl Flyout {
         })
         .detach();
         cx.observe(&app::state(cx), |_, _, cx| cx.notify()).detach();
-        core::want(WantKind::Link, cx);
         let me = cx.weak_entity();
         let connect = cx.new(|cx| {
             ConnectButton::new(true, window, cx).on_error(move |e, cx| {
@@ -93,9 +88,18 @@ impl Flyout {
             })
         });
         let volume = cx.new(|cx| VolumeControl::new(false, window, cx));
-        let quality = cx.new(|cx| QualityIndicator::new(window, cx));
         let seen = core.read(cx).snap().map(|s| (s.stream.state, adapter_drivers(s)));
-        Flyout { core, connect, volume, quality, mixer: None, req_error: None, seen }
+        Flyout {
+            core,
+            connect,
+            volume,
+            advanced: false,
+            busy: false,
+            output_note: None,
+            mixer: None,
+            req_error: None,
+            seen,
+        }
     }
 
     /// As on Home (issue #86): no device yet, the way to add one
@@ -117,107 +121,204 @@ impl Flyout {
             )
     }
 
-    /// The ring, and beside it the device chooser, battery | state, the
-    /// codec and the microphone's line
-    fn head(&self, cx: &App) -> Option<Div> {
+    fn head(&self, entry: Option<&AudioEntry>, cx: &App) -> Option<Div> {
         let p = *cx.palette();
         let snap = self.core.read(cx).snap()?;
         let s = &snap.stream;
-        let parts = flyout_parts(snap);
-        let entries = audio_entries(snap);
-        let entry = entry_of(&entries, current_profile(snap));
-        let (dot_color, text_color) = state_colors(s.state, &p);
-        // An Auracast broadcast (developer mode) is no device: its name in
-        // the title's place, no battery, codec or microphone. While it runs
-        // or starts only: one that ended in an error keeps its name until
-        // the next stream, and Connect is for the device again
         let broadcast = s.broadcast.as_ref().filter(|_| stream_active(s.state));
-        let parts = if broadcast.is_some() { FlyoutParts { battery: false, ..parts } } else { parts };
-        let entry = entry.filter(|_| broadcast.is_none());
-
-        // The device chooser is the title: the device once (issue #86)
-        let title = if let Some(name) = broadcast {
-            div()
-                .text_size(theme::FS_LARGE)
-                .font_family(theme::FONT_DISPLAY)
-                .font_weight(FontWeight::SEMIBOLD)
-                .truncate()
-                .child(format!("{} · {name}", t("ui.dev.auracast")))
-        } else if parts.profile {
-            device_switcher(cx)
-        } else {
-            div()
-                .text_size(theme::FS_LARGE)
-                .font_family(theme::FONT_DISPLAY)
-                .font_weight(FontWeight::SEMIBOLD)
-                .truncate()
-                .child(t("profile.none_selected"))
+        let (mark, color) = state_colors(s.state, &p);
+        let name = match (broadcast, entry) {
+            (Some(name), _) => format!("{} · {name}", t("ui.dev.auracast")),
+            (_, Some(e)) => ui_model::view::stream::entry_name(e).to_owned(),
+            _ => t("profile.none_selected"),
         };
-        // As on Home and in the sidebar: battery | state, the codec (issue #86)
-        let state = div()
-            .flex()
-            .items_center()
-            .gap(theme::S3)
-            .min_w_0()
-            .text_size(theme::FS_SMALL)
-            .when(parts.battery, |d| {
-                d.child(battery_level("fly-battery", s.battery, false, cx)).child(div().text_color(p.text_2).child("|"))
-            })
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme::S2)
-                    .min_w_0()
-                    .text_color(text_color)
-                    // No red dot for an error, as on Home (issue #86)
-                    .when(s.state != StreamState::Error, |d| d.child(dot(dot_color)))
-                    .child(div().min_w_0().truncate().child(stream_status_text(s))),
-            );
-        // The codec chosen right there, as on Home (issue #86); the link
-        // quality beside its details
-        let codec = broadcast
-            .is_none()
-            .then(|| {
-                codec_badge(
-                    CodecBadge {
-                        aside: Some(self.quality.clone().into_any_element()),
-                        picker: entry.map(|e| codec_picker(e, cx)),
-                        stretch: true,
-                        lead: entry.map(|e| crate::ui::media_eq::eq_chip(e, cx)),
-                        ..CodecBadge::default()
-                    },
-                    cx,
-                )
-            })
-            .flatten();
+        let advertised = entry.filter(|_| broadcast.is_none()).map_or("", |e| e.device.name.as_str());
         Some(
             div()
                 .flex()
-                .items_start()
-                .gap(theme::S3)
+                .items_center()
+                .gap(theme::S2)
                 .child(ring_sized(
-                    "fly-ring",
+                    "fly-device-photo",
                     s.state,
                     s.volume,
-                    FLY_RING,
+                    46.,
                     true,
-                    icon(if broadcast.is_some() { IconName::Pulse } else { IconName::Headphones }),
+                    ui::product_photo::thumbnail(
+                        advertised,
+                        if broadcast.is_some() { IconName::Pulse } else { IconName::Headphones },
+                        36.,
+                    ),
                     cx,
                 ))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap(theme::S2)
-                        .child(title)
-                        .child(state)
-                        .children(codec)
-                        .children(entry.and_then(|e| mic_row(e, cx))),
-                ),
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(theme::S1)
+                                .text_size(theme::FS_SMALL)
+                                .text_color(color)
+                                .when(s.state != StreamState::Error, |d| d.child(dot(mark)))
+                                .child(div().truncate().child(stream_status_text(s)))
+                                .when(broadcast.is_none() && flyout_parts(snap).battery, |d| {
+                                    d.child(battery_level("fly-battery", s.battery, false, cx))
+                                }),
+                        ),
+                )
+                .children(entry.filter(|_| broadcast.is_none()).map(|e| div().w(px(94.)).child(codec_picker(e, cx)))),
         )
+    }
+
+    fn press_device(&mut self, entry: &AudioEntry, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(snap) = self.core.read(cx).snap() else { return };
+        let task = super::home::connect_entry(card_press(snap, entry), entry, cx);
+        self.busy = true;
+        cx.notify();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                this.req_error = result.err();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn other_devices(
+        &self,
+        entries: &[AudioEntry],
+        selected: Option<&AudioEntry>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let p = *cx.palette();
+        let others: Vec<_> = entries
+            .iter()
+            .filter(|e| selected.is_none_or(|s| s.key != e.key))
+            .map(|e| {
+                let entry = e.clone();
+                let name = ui_model::view::stream::entry_name(e);
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme::S2)
+                    .px(theme::S2)
+                    .py(theme::S1)
+                    .rounded(theme::RADIUS)
+                    .bg(p.surface)
+                    .child(ui::product_photo::thumbnail(&e.device.name, IconName::Headphones, 26.))
+                    .child(div().flex_1().min_w_0().truncate().text_size(theme::FS_SMALL).child(name.to_owned()))
+                    .child(
+                        ui::icon_button(
+                            gpui_kit::SharedString::from(format!("fly-device-connect-{}", e.key)),
+                            IconName::Power,
+                            format!("{} · {name}", t("connection.connect")),
+                        )
+                        .xsmall()
+                        .h(px(24.))
+                        .disabled(self.busy)
+                        .on_click(cx.listener(move |this, _, _, cx| this.press_device(&entry, cx))),
+                    )
+            })
+            .collect();
+        (!others.is_empty()).then(|| {
+            div()
+                .id("fly-other-devices")
+                .flex()
+                .flex_col()
+                .gap(theme::S1)
+                .max_h(px(108.))
+                .overflow_y_scrollbar()
+                .children(others)
+                .into_any_element()
+        })
+    }
+
+    fn use_windows_output(&mut self, entry: &AudioEntry, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(snap) = self.core.read(cx).snap().cloned() else { return };
+        let entry = entry.clone();
+        let outputs = app::request::<Vec<AudioDevice>>(Method::AudioDevices, cx);
+        self.busy = true;
+        self.output_note = None;
+        cx.notify();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let result: Result<bool, ErrorInfo> = async {
+                let outputs = outputs.await?;
+                let profiles = profiles_of(&snap.profiles, &entry.address);
+                let existing_id = entry.profile.as_ref().map(|p| p.audio_device_id.as_str());
+                let Some(cable) = outputs
+                    .iter()
+                    .find(|d| Some(d.id.as_str()) == existing_id && (is_vb_cable(d) || is_hifi_cable(d)))
+                    .or_else(|| vb_cable(&outputs))
+                    .or_else(|| hifi_cable(&outputs))
+                else {
+                    return Ok(false);
+                };
+                let fields = DeviceFields {
+                    capture_mode: "virtual".into(),
+                    audio_device_id: cable.id.clone(),
+                    audio_device_name: cable.name.clone(),
+                    auto_switch_device: true,
+                    ..DeviceFields::default()
+                };
+                let updates = if profiles.is_empty() {
+                    vec![(first_device_profile(&entry.device, &fields, &snap.profiles), None)]
+                } else {
+                    device_profile_updates(&profiles, &fields).into_iter().map(|(p, name)| (p, Some(name))).collect()
+                };
+                let was_changed = !updates.is_empty();
+                for (profile, original_name) in updates {
+                    cx.update(|cx| {
+                        app::request::<serde_json::Value>(
+                            Method::ProfileSave { profile: Box::new(profile), original_name },
+                            cx,
+                        )
+                    })
+                    .await?;
+                }
+                // If the profile already had the setting but Windows was switched away,
+                // replay the active profile so the core can claim and restore the cable.
+                if !was_changed
+                    && !cable.is_default
+                    && stream_active(snap.stream.state)
+                    && let Some(profile) =
+                        snap.stream.profile.as_ref().filter(|n| profiles.iter().any(|p| p.name == **n))
+                {
+                    cx.update(|cx| {
+                        app::request::<serde_json::Value>(Method::StreamStart { profile: profile.clone() }, cx)
+                    })
+                    .await?;
+                }
+                Ok(true)
+            }
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                this.output_note = match result {
+                    Ok(true) => Some(true),
+                    Ok(false) => Some(false),
+                    Err(error) => {
+                        this.req_error = Some(error);
+                        None
+                    }
+                };
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The crossfeed of the device in use on or off (developer mode; no
@@ -232,25 +333,52 @@ impl Flyout {
         crate::ui::crossfeed::flyout_switch(entry, cx)
     }
 
-    /// "Open BlueCaster" beside Connect, as tall as it: no row of its own
-    /// (issue #86)
-    fn actions(&self, cx: &App) -> Div {
-        let p = cx.palette();
-        div()
-            .flex()
-            .gap(theme::S2)
-            .child(
-                ui::icon_button("fly-open", IconName::Open, t("ui.flyout.open_app"))
-                    .flex_none()
-                    .w(px(52.))
-                    .h(px(52.))
-                    .rounded(theme::RADIUS_CARD)
-                    .border_1()
-                    .border_color(p.border)
-                    .bg(p.surface)
-                    .on_click(|_, _, cx| open_main(None, cx)),
+    fn actions(&self, entry: Option<&AudioEntry>, cx: &mut Context<Self>) -> Div {
+        let p = *cx.palette();
+        let open = ui::icon_button("fly-open", IconName::Open, t("ui.flyout.open_app"))
+            .xsmall()
+            .w(px(28.))
+            .h(px(28.))
+            .on_click(|_, _, cx| open_main(None, cx));
+        let extra = ui::icon_button("fly-extra", IconName::Settings, t("ui.settings.advanced"))
+            .xsmall()
+            .w(px(28.))
+            .h(px(28.))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.advanced = !this.advanced;
+                cx.notify();
+            }));
+        let bar = div().flex().items_center().gap(theme::S1).child(open).child(extra);
+        let Some(entry) = entry else {
+            return bar.child(div().flex_1().child(self.connect.clone()));
+        };
+        let state = self.core.read(cx).snap().map_or(StreamState::Idle, |s| entry_state(s, entry));
+        let target = entry.clone();
+        let connect = entry.clone();
+        bar.child(
+            div().flex_1().min_w_0().child(
+                ui::button("fly-windows-output", t("ui.flyout.windows_output"), ButtonKind::Default)
+                    .icon(icon(IconName::Speaker2))
+                    .tooltip(t("capture.auto_switch"))
+                    .w_full()
+                    .h(px(28.))
+                    .text_size(theme::FS_SMALL)
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| this.use_windows_output(&target, cx))),
+            ),
+        )
+        .child(
+            ui::icon_button(
+                "fly-connect",
+                if stream_active(state) { IconName::PlugDisconnected } else { IconName::Power },
+                ui_model::view::stream::connect_label(state),
             )
-            .child(div().flex_1().min_w_0().child(self.connect.clone()))
+            .w(px(30.))
+            .h(px(28.))
+            .text_color(p.accent_fill)
+            .disabled(self.busy)
+            .on_click(cx.listener(move |this, _, _, cx| this.press_device(&connect, cx))),
+        )
     }
 
     /// The message has the width to itself, the buttons go below it
@@ -342,8 +470,8 @@ impl Render for Flyout {
             .w_full()
             .flex()
             .flex_col()
-            .gap(theme::S3)
-            .p(theme::S4)
+            .gap(theme::S2)
+            .p(theme::S2)
             .border_1()
             .border_color(p.border)
             .rounded(theme::RADIUS_CARD)
@@ -356,40 +484,66 @@ impl Render for Flyout {
                     flyout_parts(snap),
                     app::mixer_shown(Some(&snap.settings)),
                     flyout_error(self.req_error.as_ref(), snap),
+                    audio_entries(snap),
+                    current_profile(snap).cloned(),
+                    snap.stream.broadcast.is_some() && stream_active(snap.stream.state),
                 )
             })
         };
         // The connection screen while the core is not ready (Gate compact)
-        let Some((parts, mixer_shown, error)) = seen else {
+        let Some((parts, mixer_shown, error, entries, profile, broadcast)) = seen else {
             self.mixer = None;
             let core = self.core.read(cx);
             return page.min_h(px(200.)).child(shell::connection_screen(&core.conn, true, cx)).into_any_element();
         };
 
-        if !mixer_shown {
+        if !mixer_shown || !self.advanced {
             self.mixer = None;
         } else if self.mixer.is_none() {
             self.mixer = Some(cx.new(|cx| MixerList::new(window, cx)));
         }
 
-        let body: Vec<AnyElement> = if parts.no_device {
+        let entry = (!broadcast).then(|| entry_of(&entries, profile.as_ref()).or_else(|| entries.first())).flatten();
+        let body: Vec<AnyElement> = if parts.no_device && !broadcast {
             vec![self.no_device(cx).into_any_element()]
         } else {
-            let mut body: Vec<AnyElement> = self.head(cx).into_iter().map(IntoElement::into_any_element).collect();
-            if parts.profile {
-                // As on Home: the volume while a device is in use
-                if parts.volume {
-                    body.push(self.volume.clone().into_any_element());
+            let mut body: Vec<AnyElement> =
+                self.head(entry, cx).into_iter().map(IntoElement::into_any_element).collect();
+            if parts.volume {
+                body.push(self.volume.clone().into_any_element());
+            }
+            body.push(self.actions(entry, cx).into_any_element());
+            if self.advanced {
+                if entry.is_some() && parts.profile {
+                    body.push(ui::device_switcher::device_switcher(cx).into_any_element());
                 }
                 body.extend(self.crossfeed(cx));
-                body.push(self.actions(cx).into_any_element());
-            } else {
-                body.push(ui::muted(t("profile.empty"), cx).into_any_element());
+                body.extend(entry.and_then(|e| mic_row(e, cx)));
             }
+            body.extend(self.other_devices(&entries, entry, cx));
             body
         };
 
         page.children(body)
+            .when_some(self.output_note, |d, applied| {
+                if applied {
+                    d.child(ui::hint(t("capture.auto_switch"), cx))
+                } else {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(theme::S1)
+                            .child(ui::hint(format!("VB-CABLE / Hi-Fi Cable · {}", t("cables.not_installed")), cx))
+                            .child(
+                                ui::button("fly-cables", t("cables.learn_more"), ButtonKind::Subtle)
+                                    .small()
+                                    .on_click(|_, _, cx| open_main(Some("devices"), cx)),
+                            ),
+                    )
+                }
+            })
             // One click from the taskbar (issue #223)
             .when_some(self.mixer.clone(), |d, mixer| {
                 d.child(div().id("fly-mixer").max_h(px(176.)).overflow_y_scrollbar().child(mixer))
@@ -408,7 +562,9 @@ impl Render for Flyout {
                 )
             })
             .when_some(error, |d, e| d.child(self.error(e, cx)))
-            .when(parts.footer, |d| d.child(Self::footer(parts.update, !parts.actions)))
+            .when(parts.update || (parts.no_device && !broadcast), |d| {
+                d.child(Self::footer(parts.update, parts.no_device && !broadcast))
+            })
             .child(shell::notice_line(cx))
             .into_any_element()
     }

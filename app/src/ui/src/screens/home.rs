@@ -16,7 +16,6 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Mutex;
 
-use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -307,7 +306,6 @@ pub struct DeviceCard {
     entry: EntryByKey,
     on_error: OnError,
     busy: bool,
-    expanded: bool,
     /// Its own volume while it is the one in use, disabled on the others
     volume: Entity<VolumeControl>,
     /// The link quality while it streams
@@ -324,15 +322,8 @@ impl DeviceCard {
             cx.notify();
         })
         .detach();
-        let mut this = DeviceCard {
-            entry: EntryByKey::new(key.clone()),
-            key,
-            on_error,
-            busy: false,
-            expanded: false,
-            volume,
-            link: None,
-        };
+        let mut this =
+            DeviceCard { entry: EntryByKey::new(key.clone()), key, on_error, busy: false, volume, link: None };
         let live = this.card(cx).is_some_and(|(_, c)| c.live);
         this.volume.update(cx, |v, cx| v.set_off(!live, cx));
         this
@@ -401,7 +392,7 @@ impl Render for DeviceCard {
 
         // The link quality while it streams: its views ask for the link's
         // samples only while on screen
-        if self.expanded && card.state == StreamState::Streaming {
+        if card.state == StreamState::Streaming {
             if self.link.is_none() {
                 let quality = cx.new(|cx| QualityIndicator::new(window, cx));
                 let spark = cx.new(|cx| LinkSparkline::new(window, cx));
@@ -416,7 +407,7 @@ impl Render for DeviceCard {
         // Earbuds that report each bud and the case (AirPods), and their
         // noise control: the card's whole width, which the column beside
         // the ring did not leave them (#595)
-        let buds = card.battery.then(|| bud_batteries(&key, stream, cx)).flatten();
+        let buds = card.live.then(|| bud_batteries(&key, stream, cx)).flatten();
         let noise = card.live.then(|| noise_row(&key, stream, cx)).flatten();
         let has_buds = buds.is_some();
         let earbuds = (has_buds || noise.is_some())
@@ -462,7 +453,8 @@ impl Render for DeviceCard {
                     // An error's text is in the panel above, with its fix
                     .child(div().min_w_0().child(card.status.clone())),
             );
-        let codec = (card.live && self.expanded)
+        let codec = card
+            .live
             .then(|| {
                 codec_badge(
                     CodecBadge {
@@ -523,34 +515,20 @@ impl Render for DeviceCard {
             .gap(theme::S2)
             .min_w_0()
             .child(
-                gpui_kit::component::button::Button::new(SharedString::from(format!("home-device-{key}")))
-                    .ghost()
-                    .w_full()
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(theme::S2)
+                    .min_w_0()
                     .h(px(58.))
+                    .px(theme::S2)
+                    .rounded(theme::RADIUS)
                     .bg(header_fill)
-                    .accessibility_label(format!(
-                        "{} · {}",
-                        card.name,
-                        t(if self.expanded { "modal.close" } else { "ui.nav.settings" })
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .w_full()
-                            .min_w_0()
-                            .gap(theme::S2)
-                            .child(photo)
-                            .child(info)
-                            .child(icon(IconName::ChevronDown).small()),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.expanded = !this.expanded;
-                        cx.notify();
-                    })),
+                    .child(photo)
+                    .child(info),
             )
             .when_some(codec, |card, codec| card.child(div().px(theme::S1).child(codec)))
-            .when(self.expanded, |card| {
+            .when(card.live, |card| {
                 card.child(
                     div()
                         .flex()

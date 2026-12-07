@@ -1400,6 +1400,7 @@
   "ui.setup.selected_adapter": "선택한 어댑터",
   "ui.setup.step_general": "일반 설정",
   "ui.setup.wizard_title": "설정 마법사",
+  "ui.flyout.windows_output": "Windows 출력",
   "ui.flyout.open_app": "BlueCaster 열기",
   "ipc.error.not_connected": "BlueCaster 코어에 연결되어 있지 않습니다",
   "ipc.error.disconnected": "BlueCaster 코어와의 연결이 끊어졌습니다",

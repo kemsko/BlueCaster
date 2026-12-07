@@ -919,7 +919,7 @@ impl DevicePicker {
             let subtitle = addresses.join(", ");
             let identity = product_photo::identity(
                 label.clone(),
-                &d.name,
+                if d.saved || product_photo::Product::from_name(&d.name).is_some() { &d.name } else { "" },
                 subtitle.clone(),
                 fallback,
                 if saved_card { 40. } else { 38. },

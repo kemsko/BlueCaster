@@ -1,5 +1,4 @@
-//! The codec cards of the Codecs screen: one codec with its three
-//! comparison bars and whether the device supported it when it last
+//! The codec choices on the Codecs screen, including whether the device supported them when it last
 //! connected (green / red, issue #86), and behind "..." that codec's
 //! quality, sample rate, bit depth and ABR (SBC and SBC XQ: bitpool, in
 //! developer mode frame setup). The codecs offered and what they can be set
@@ -9,16 +8,17 @@
 
 use std::rc::Rc;
 
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, Role, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, TextRun, Toggled, Window, div, point, px, relative,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Toggled, Window, div, point, px,
 };
 use ipc::{Method, Profile};
-use ui_model::codecs::{Bars, CodecCaps, CodecChoice, CodecSupport};
+use ui_model::codecs::{CodecCaps, CodecChoice, CodecSupport};
 use ui_model::i18n::t;
 use ui_model::sbc::SbcCaps;
 use ui_model::t;
@@ -35,43 +35,8 @@ use super::{ButtonKind, Choice, IconName, icon};
 use crate::app;
 use crate::theme::{self, ActivePalette as _};
 
-/// The widest a bar's label gets; a longer one is cut short
-const BAR_LABEL_MAX_W: f32 = 108.;
-/// A bar's smallest width
-const BAR_MIN_W: f32 = 48.;
-/// A bar's row: the label's line
-const BAR_ROW_H: f32 = 20.;
-/// A codec card's smallest width whatever its labels: the codec's name beside
-/// the settings button (`.codec-grid`: minmax(9.5rem, 1fr))
-const CARD_FLOOR_W: f32 = 152.;
-
-fn bar_labels() -> [String; 3] {
-    [t("ui.codec.bar_quality"), t("ui.codec.bar_latency"), t("ui.codec.bar_stability")]
-}
-
-/// A codec card's smallest width in the language shown: its border and
-/// padding (13 px a side), the widest bar label, the gap and the bar. Narrower,
-/// the bars would reach past the card; with a width fixed for the longest
-/// translation, short labels (Japanese) left the cards mostly empty.
-pub fn card_min_w(window: &Window) -> f32 {
-    let font = gpui_kit::font(theme::FONT);
-    let widest = bar_labels()
-        .into_iter()
-        .map(|label| {
-            let run = TextRun {
-                len: label.len(),
-                font: font.clone(),
-                color: gpui_kit::Hsla::default(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let line = window.text_system().layout_line(SharedString::from(label), theme::FS_SMALL, &[run], None);
-            f32::from(line.width)
-        })
-        .fold(0., f32::max);
-    (26. + widest.ceil().min(BAR_LABEL_MAX_W) + 8. + BAR_MIN_W).max(CARD_FLOOR_W)
-}
+/// Minimum width for the codec name and its controls.
+pub const CARD_MIN_W: f32 = 152.;
 
 /// What a card shows of its codec: the call codecs and LE Audio's LC3 have
 /// cards like the A2DP ones (issue #86)
@@ -80,7 +45,6 @@ pub struct CardSpec {
     pub id: &'static str,
     /// The codec's name, translated
     pub name: SharedString,
-    pub bars: Option<Bars>,
 }
 
 /// How a card is shown
@@ -102,6 +66,8 @@ pub struct CardState {
     pub focused: bool,
     /// A check beside its settings button (Codecs: shown on Home)
     pub corner_check: bool,
+    /// Fixed choices use a checkbox to indicate and select the active codec.
+    pub selection_check: bool,
 }
 
 pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -119,48 +85,6 @@ pub struct CardActions {
     pub on_settings: Act,
     /// Alt+arrow key: one place earlier (-1) or later (1)
     pub on_move: Option<MoveAct>,
-}
-
-/// The three comparison bars (`.cbar`): the labels in a column as wide as
-/// the widest of them, the bars beside it in the rest of the card
-fn bars(b: Bars, on: bool, cx: &App) -> Div {
-    let p = cx.palette();
-    let labels = bar_labels();
-    let values = [b.quality, b.latency, b.stability];
-    let column = || div().flex().flex_col().gap(theme::S2);
-    div()
-        .flex()
-        .gap(theme::S2)
-        .text_size(theme::FS_SMALL)
-        .text_color(p.text_2)
-        .child(
-            column().flex_shrink(1.).min_w_0().max_w(px(BAR_LABEL_MAX_W)).children(
-                labels
-                    .iter()
-                    .map(|label| div().h(px(BAR_ROW_H)).line_height(px(BAR_ROW_H)).truncate().child(label.clone())),
-            ),
-        )
-        .child(column().flex_1().min_w(px(BAR_MIN_W)).children(labels.into_iter().zip(values).map(|(label, value)| {
-            div().flex().items_center().h(px(BAR_ROW_H)).child(
-                div()
-                    .id(SharedString::from(format!("cbar-{label}")))
-                    .role(Role::Meter)
-                    .aria_label(label)
-                    .aria_numeric_value(f64::from(value))
-                    .aria_min_numeric_value(0.)
-                    .aria_max_numeric_value(5.)
-                    .w_full()
-                    .h(px(4.))
-                    .rounded(px(2.))
-                    .bg(p.surface_3)
-                    .overflow_hidden()
-                    .child(div().h_full().w(relative(f32::from(value) * 0.2)).bg(if on {
-                        p.accent_fill
-                    } else {
-                        p.text_2
-                    })),
-            )
-        })))
 }
 
 /// The card's tag: unknown until the device's first connection, else
@@ -191,7 +115,7 @@ fn support_tag(s: CodecSupport, cx: &App) -> Div {
         .child(text)
 }
 
-/// The card's face (`.codec-card`): its name, tag and bars
+/// The card's face: its name and compatibility tag.
 pub fn card_face(spec: &CardSpec, state: CardState, cx: &App) -> Div {
     let p = cx.palette();
     div()
@@ -199,22 +123,23 @@ pub fn card_face(spec: &CardSpec, state: CardState, cx: &App) -> Div {
         .flex_col()
         .flex_1()
         .gap(theme::S2)
-        .map(|d| if state.focused { d.p(px(11.)).border_2().border_color(p.focus) } else { d.p(theme::S3).border_1() })
+        .min_h(px(38.))
+        .justify_center()
+        .map(|d| if state.focused { d.p(px(7.)).border_2().border_color(p.focus) } else { d.p(theme::S2).border_1() })
         .when(!state.focused, |d| d.border_color(if state.selected { p.accent_fill } else { p.border }))
         .rounded(theme::RADIUS)
         .bg(if state.selected { p.surface_2 } else { p.surface })
         // Room for the settings button in the corner
         .child(
             div()
-                .pr(px(if state.corner_check { 60. } else { 28. }))
+                .pr(px(if state.corner_check || state.selection_check { 54. } else { 28. }))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(spec.name.clone()),
         )
         .when_some(state.support, |d, s| d.child(div().flex().flex_wrap().gap(theme::S1).child(support_tag(s, cx))))
-        .when_some(spec.bars, |d, b| d.child(bars(b, state.selected, cx)))
 }
 
-/// One codec choice with its three comparison bars, and "..." for its
+/// One codec choice with a button for its
 /// settings. `id` is unique in the window; `focus` makes the card take the
 /// keyboard (not while read-only or disabled); `description` says how to
 /// move it (screen readers). The caller adds dragging to the card (the
@@ -289,6 +214,23 @@ pub fn codec_card(
     // A gear in a button of its own, as Windows shows an item's settings:
     // three dots read as a menu, and without an outline as no button at all
     let label = t!("ui.profile.codec_settings", name.to_string());
+    let check = state.selection_check.then(|| {
+        let a = actions.clone();
+        div().absolute().top(theme::S1).right(px(36.)).h(px(28.)).flex().items_center().occlude().child(
+            Checkbox::new(SharedString::from(format!("{id}-select")))
+                .checked(selected)
+                .disabled(state.disabled)
+                .on_change(move |value: &bool, window, cx| {
+                    if *value && !selected {
+                        if state.read_only {
+                            (a.on_read_only)(false, window, cx);
+                        } else {
+                            (a.on_pick)(window, cx);
+                        }
+                    }
+                }),
+        )
+    });
     let more = gpui_kit::component::button::Button::new(SharedString::from(format!("{id}-more")))
         .icon(icon(IconName::Settings))
         .accessibility_label(label.clone())
@@ -310,6 +252,7 @@ pub fn codec_card(
         .min_w_0()
         .child(card)
         .child(div().absolute().top(theme::S1).right(theme::S1).occlude().child(more))
+        .children(check)
 }
 
 /// What a card dragged carries (the device it belongs to, its codec), and

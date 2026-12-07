@@ -1400,6 +1400,7 @@
   "ui.setup.selected_adapter": "Adaptateur sélectionné",
   "ui.setup.step_general": "Paramètres généraux",
   "ui.setup.wizard_title": "Assistant de configuration",
+  "ui.flyout.windows_output": "Sortie Windows",
   "ui.flyout.open_app": "Ouvrir BlueCaster",
   "ipc.error.not_connected": "Non connecté au cœur de BlueCaster",
   "ipc.error.disconnected": "La connexion au cœur de BlueCaster a été perdue",
