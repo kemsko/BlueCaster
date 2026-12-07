@@ -30,6 +30,27 @@ fn route(cx: &TestAppContext) -> RouteName {
 }
 
 #[gpui_kit::test]
+fn the_sidebar_opens_the_selected_devices_settings(cx: &mut TestAppContext) {
+    let mut s = snapshot();
+    s["settings"]["setup_done"] = json!(true);
+    s["settings"]["cables_dialog_shown"] = json!(true);
+    s["devices"] = json!([device(ADDR, "Headset"), device("0A:00:00:00:00:02", "Speaker")]);
+    let mut h = Harness::start(cx, s);
+    h.answer("audio.devices", Answer::Ok(json!([])));
+    let (w, _) = h.open_sized(cx, (1280., 900.), |window, cx| cx.new(|cx| MainWindow::new(window, cx)));
+
+    h.on(cx, w, |window, cx| window.click(("status-pill-open", 1usize), cx));
+    assert_eq!(route(cx), RouteName::Devices);
+    assert!(h.on(cx, w, |window, _| window.try_find("capture-source").is_some()));
+    h.on(cx, w, |window, cx| window.click(("status-pill-open", 0usize), cx));
+    let shown = h.on(cx, w, |window, _| {
+        window.find_all("device-settings").into_iter().filter_map(|e| e.label().map(str::to_owned)).collect::<Vec<_>>()
+    });
+    assert!(shown[0].contains(&ui_model::i18n::t("modal.close")));
+    assert!(shown[1].contains(&ui_model::i18n::t("ui.nav.settings")));
+}
+
+#[gpui_kit::test]
 fn ctrl_shift_d_opens_diagnostics(cx: &mut TestAppContext) {
     let (mut h, w) = open(cx, RouteName::Settings);
     h.on(cx, w, |window, cx| window.press("ctrl-shift-d", cx));

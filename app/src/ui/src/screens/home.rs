@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::sync::Mutex;
 
+use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -39,7 +40,7 @@ use crate::theme::{self, ActivePalette as _};
 use crate::ui::stream::{
     CodecBadge, LinkSparkline, OnError, QualityIndicator, VolumeControl, adapter_hung, battery_level, bud_batteries,
     codec_badge, connect_button, dot, error_panel, firmware_download, firmware_folder_button, mic_row, noise_row,
-    ring_sized, state_colors, tip, v1_running,
+    state_colors, tip, v1_running,
 };
 use crate::ui::{self, BannerKind, ButtonKind, IconName, icon};
 
@@ -215,7 +216,7 @@ impl Home {
 }
 
 impl Render for Home {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(snap) = self.core.read(cx).snap().cloned() else { return div().into_any_element() };
         let p = *cx.palette();
         let error = home_error(&snap, self.req_error.as_ref());
@@ -263,23 +264,19 @@ impl Render for Home {
                 .child(add_device("home-add-first", ButtonKind::Strong))
                 .into_any_element()
         } else {
-            let max_width = if entries.len() == 1 { px(680.) } else { px(520.) };
+            let width = ui::device_tile_width(window, cx);
             div()
                 .flex()
                 .flex_wrap()
-                .gap(theme::S4)
+                .items_start()
+                .gap(theme::S3)
                 .w_full()
-                .children(self.cards.iter().map(|card| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_grow(1.)
-                        .flex_shrink(1.)
-                        .flex_basis(px(344.))
-                        .min_w_0()
-                        .max_w(max_width)
-                        .child(card.clone())
-                }))
+                .max_w(ui::DEVICE_GRID_MAX)
+                .children(
+                    self.cards
+                        .iter()
+                        .map(|card| div().flex().flex_col().flex_none().w(width).min_w_0().child(card.clone())),
+                )
                 .into_any_element()
         };
 
@@ -310,6 +307,7 @@ pub struct DeviceCard {
     entry: EntryByKey,
     on_error: OnError,
     busy: bool,
+    expanded: bool,
     /// Its own volume while it is the one in use, disabled on the others
     volume: Entity<VolumeControl>,
     /// The link quality while it streams
@@ -326,8 +324,15 @@ impl DeviceCard {
             cx.notify();
         })
         .detach();
-        let mut this =
-            DeviceCard { entry: EntryByKey::new(key.clone()), key, on_error, busy: false, volume, link: None };
+        let mut this = DeviceCard {
+            entry: EntryByKey::new(key.clone()),
+            key,
+            on_error,
+            busy: false,
+            expanded: false,
+            volume,
+            link: None,
+        };
         let live = this.card(cx).is_some_and(|(_, c)| c.live);
         this.volume.update(cx, |v, cx| v.set_off(!live, cx));
         this
@@ -364,7 +369,7 @@ impl DeviceCard {
 
 /// Connect for a device: its profile (Auto made for it if it has none);
 /// another device streaming gives way (stream.start stops it first)
-fn connect_entry(press: CardPress, entry: &AudioEntry, cx: &App) -> Task<Result<(), ErrorInfo>> {
+pub(super) fn connect_entry(press: CardPress, entry: &AudioEntry, cx: &App) -> Task<Result<(), ErrorInfo>> {
     let start = |profile: String, cx: &App| {
         let task = app::request::<serde_json::Value>(Method::StreamStart { profile }, cx);
         cx.spawn(async move |_: &mut AsyncApp| task.await.map(|_| ()))
@@ -396,7 +401,7 @@ impl Render for DeviceCard {
 
         // The link quality while it streams: its views ask for the link's
         // samples only while on screen
-        if card.state == StreamState::Streaming {
+        if self.expanded && card.state == StreamState::Streaming {
             if self.link.is_none() {
                 let quality = cx.new(|cx| QualityIndicator::new(window, cx));
                 let spark = cx.new(|cx| LinkSparkline::new(window, cx));
@@ -407,15 +412,7 @@ impl Render for DeviceCard {
         }
 
         let (dot_color, text_color) = state_colors(card.state, &p);
-        let ring = ring_sized(
-            SharedString::from(format!("ring-{key}")),
-            card.state,
-            if card.live { stream.volume } else { None },
-            64.,
-            false,
-            icon(IconName::Headphones).size(px(26.)),
-            cx,
-        );
+        let photo = ui::product_photo::thumbnail(&entry.device.name, IconName::Headphones, 40.);
         // Earbuds that report each bud and the case (AirPods), and their
         // noise control: the card's whole width, which the column beside
         // the ring did not leave them (#595)
@@ -428,7 +425,7 @@ impl Render for DeviceCard {
         let name = div()
             .id(SharedString::from(format!("name-{key}")))
             .font_family(theme::FONT_DISPLAY)
-            .text_size(px(26.))
+            .text_size(theme::FS_BODY)
             .font_weight(FontWeight::SEMIBOLD)
             .line_height(relative(1.2))
             .line_clamp(2)
@@ -465,8 +462,7 @@ impl Render for DeviceCard {
                     // An error's text is in the panel above, with its fix
                     .child(div().min_w_0().child(card.status.clone())),
             );
-        let codec = card
-            .live
+        let codec = (card.live && self.expanded)
             .then(|| {
                 codec_badge(
                     CodecBadge {
@@ -480,7 +476,7 @@ impl Render for DeviceCard {
             })
             .flatten();
         let codec = codec.or_else(|| {
-            (!card.live && (entry.le_audio || !model::codec_picker(&snap, &entry).choices.is_empty()))
+            (card.live || entry.le_audio || !model::codec_picker(&snap, &entry).choices.is_empty())
                 .then(|| codec_picker(&entry, cx))
         });
         let mic = card.live.then(|| mic_row(&entry, cx)).flatten();
@@ -513,7 +509,8 @@ impl Render for DeviceCard {
         });
 
         let button = connect_button(SharedString::from(format!("connect-{key}")), card.state, card.running, true)
-            .h(px(42.))
+            .h(px(30.))
+            .text_size(theme::FS_SMALL)
             .rounded(theme::RADIUS)
             .loading(self.busy)
             .disabled(self.busy || (!card.running && codec_saving(&key, None)))
@@ -522,53 +519,54 @@ impl Render for DeviceCard {
         let header_fill = theme::mix(p.surface, p.accent_fill, if card.running { 0.16 } else { 0.07 });
 
         ui::card(cx)
-            .h_full()
             .p(theme::S2)
             .gap(theme::S2)
             .min_w_0()
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(theme::S4)
-                    .min_w_0()
-                    .p(theme::S4)
-                    .rounded(theme::RADIUS)
+                gpui_kit::component::button::Button::new(SharedString::from(format!("home-device-{key}")))
+                    .ghost()
+                    .w_full()
+                    .h(px(58.))
                     .bg(header_fill)
-                    .child(ring)
-                    .child(info),
+                    .accessibility_label(format!(
+                        "{} · {}",
+                        card.name,
+                        t(if self.expanded { "modal.close" } else { "ui.nav.settings" })
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .w_full()
+                            .min_w_0()
+                            .gap(theme::S2)
+                            .child(photo)
+                            .child(info)
+                            .child(icon(IconName::ChevronDown).small()),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.expanded = !this.expanded;
+                        cx.notify();
+                    })),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(theme::S3)
-                    .p(theme::S3)
-                    .when_some(codec, |d, codec| {
-                        d.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(theme::S1)
-                                .child(
-                                    div()
-                                        .text_size(theme::FS_SMALL)
-                                        .text_color(p.text_2)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(t("quality.codec")),
-                                )
-                                .child(codec),
-                        )
-                    })
-                    .children(mic)
-                    .children(waiting)
-                    .children(earbuds)
-                    .child(self.volume.clone())
-                    .children(link)
-                    .child(div().mt_auto().pt(theme::S3).border_t_1().border_color(p.border).child(button)),
-            )
+            .when_some(codec, |card, codec| card.child(div().px(theme::S1).child(codec)))
+            .when(self.expanded, |card| {
+                card.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(theme::S3)
+                        .p(theme::S3)
+                        .children(mic)
+                        .children(waiting)
+                        .children(earbuds)
+                        .child(self.volume.clone())
+                        .children(link),
+                )
+            })
+            .child(button)
             .into_any_element()
     }
 }

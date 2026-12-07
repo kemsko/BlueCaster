@@ -109,6 +109,7 @@ pub struct Notice {
 /// The main window's view state shared by its screens
 pub struct AppState {
     pub route: Route,
+    pub device_settings_target: Option<String>,
     pub notice: Option<Notice>,
     /// The first-run setup is on screen
     pub setup_active: bool,
@@ -117,12 +118,19 @@ pub struct AppState {
 
 impl AppState {
     pub fn new() -> AppState {
-        AppState { route: RouteName::Home.into(), notice: None, setup_active: false, notice_timer: None }
+        AppState {
+            route: RouteName::Home.into(),
+            device_settings_target: None,
+            notice: None,
+            setup_active: false,
+            notice_timer: None,
+        }
     }
 
     pub fn navigate(&mut self, route: impl Into<Route>, cx: &mut Context<Self>) {
         let route = route.into();
         if self.route != route {
+            self.device_settings_target = None;
             self.route = route;
             cx.notify();
         }
@@ -201,6 +209,18 @@ pub fn navigate(route: impl Into<Route>, cx: &mut App) {
     let route = route.into();
     state(cx).update(cx, |s, cx| s.navigate(route, cx));
 }
+
+pub fn open_device_settings(address: String, cx: &mut App) {
+    state(cx).update(cx, |s, cx| {
+        s.route = RouteName::Devices.into();
+        s.device_settings_target = Some(address);
+        cx.emit(DeviceSettingsRequested);
+        cx.notify();
+    });
+}
+
+pub struct DeviceSettingsRequested;
+impl gpui_kit::EventEmitter<DeviceSettingsRequested> for AppState {}
 
 /// Shows the transient notice ("Copied", a button's error)
 pub fn notify(text: impl Into<SharedString>, kind: NoticeKind, cx: &mut App) {

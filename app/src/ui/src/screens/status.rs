@@ -14,9 +14,9 @@ use gpui_kit::{
     AnyElement, App, AsyncApp, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
-use ipc::{Method, StreamState, UpdateInfo};
+use ipc::{Method, UpdateInfo};
 use ui_model::i18n::t;
-use ui_model::profile::{AudioEntry, audio_entries};
+use ui_model::profile::audio_entries;
 use ui_model::t;
 use ui_model::view::hid::hid_on;
 use ui_model::view::stream::{self as model, capture_running_text, crash_head, note_lines};
@@ -24,7 +24,7 @@ use ui_model::view::stream::{self as model, capture_running_text, crash_head, no
 use crate::app::{self, RouteName};
 use crate::host::{self, UpdatePhase};
 use crate::theme::{self, ActivePalette as _};
-use crate::ui::stream::{self as stream, CodecBadge, dot, state_colors, tip};
+use crate::ui::stream::{self as stream, dot, tip};
 use crate::ui::{self, BannerKind, ButtonKind, IconName, icon};
 
 /// A small red sign while an HCI capture runs; it leads to Diagnostics
@@ -61,105 +61,79 @@ pub fn capture_sign_to<F: Fn(&mut App) + 'static>(collapsed: bool, on_open: F, c
 /// Always visible (design principle 2): each device and its state, and the
 /// codec and what it runs with for the one streaming, so other screens need
 /// no trip to Home (issue #86)
+/// Saved audio devices with separate navigation and connection actions.
 pub fn status_pills(collapsed: bool, cx: &App) -> impl IntoElement + use<> {
     let core = app::core(cx);
-    let entries = core.read(cx).snap().map(audio_entries).unwrap_or_default();
-    let pills: Vec<AnyElement> = if entries.is_empty() {
-        vec![device_pill(None, 0, collapsed, cx)]
-    } else {
-        entries.iter().enumerate().map(|(i, e)| device_pill(Some(e), i, collapsed, cx)).collect()
-    };
-    div().flex().flex_col().flex_none().gap(theme::S2).children(pills)
-}
-
-/// One device's block (issue #86): the device and its state; battery and
-/// codec for the one streaming, and its microphone's button and line as on
-/// Home's card. Without devices: the state alone. The whole block opens
-/// Home (its dot is the button), the microphone's button apart.
-fn device_pill(entry: Option<&AudioEntry>, index: usize, collapsed: bool, cx: &App) -> AnyElement {
+    let Some(snap) = core.read(cx).snap() else { return div() };
     let p = *cx.palette();
-    let core = app::core(cx);
-    let Some(snap) = core.read(cx).snap() else { return div().into_any_element() };
-    let stream = &snap.stream;
-    let state = model::pill_state(snap, entry);
-    let live = state != StreamState::Idle;
-    let label = model::pill_label(snap, entry);
-    let (st, st_text) = state_colors(state, &p);
-    // No red dot beside the device's name for an error: it read as recording
-    // (issue #86); the red "Error" says it. Collapsed to the dot, it stays.
-    let dot_color = if state == StreamState::Error && !collapsed { gpui_kit::transparent_black() } else { st };
-    let open = Button::new(("status-pill-open", index))
-        .ghost()
-        .xsmall()
-        .w(px(16.))
-        .h(px(16.))
-        .accessibility_label(label.clone())
-        .child(dot(dot_color))
-        .on_click(|_, _, cx| app::navigate(RouteName::Home, cx));
-    let block = div()
-        .id(("status-pill", index))
-        .flex()
-        .gap(theme::S2)
-        .border_1()
-        .border_color(p.border)
-        .rounded(theme::RADIUS)
-        .bg(p.surface)
-        .text_color(p.text)
-        .cursor_pointer()
-        .hover(|s| s.bg(p.surface_2))
-        .tooltip(tip(label))
-        .on_click(|_, _, cx| app::navigate(RouteName::Home, cx));
-    if collapsed {
-        return block.min_h(px(36.)).items_center().justify_center().child(open).into_any_element();
-    }
-    let device = entry.map(|e| model::entry_name(e).to_owned()).filter(|d| !d.is_empty());
-    let battery = (live && stream::shows_battery(stream)).then(|| {
-        div()
-            .flex()
-            .items_center()
-            .gap(theme::S1)
-            .child(stream::battery_level(("pill-battery", index), stream.battery, true, cx))
-            .child(div().text_color(p.text_2).child("|"))
-    });
-    let info = live && stream.info.is_some();
-    let text = div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .gap(px(2.))
-        .min_w_0()
-        .text_size(theme::FS_SMALL)
-        // As Home's card: the device, battery and state, the codec
-        .when_some(device, |d, name| {
-            // Two lines at most, cut with an ellipsis inside the block
-            d.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .text_size(theme::FS_BODY)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .line_clamp(2)
-                    .text_ellipsis()
-                    .child(name),
+    div().flex().flex_col().flex_none().gap(theme::S1).children(audio_entries(snap).into_iter().enumerate().map(
+        |(i, entry)| {
+            let state = model::pill_state(snap, Some(&entry));
+            let name = model::entry_name(&entry).to_owned();
+            let status = model::pill_state_text(snap, state);
+            let address = entry.address.clone();
+            let open = Button::new(("status-pill-open", i))
+                .ghost()
+                .w_full()
+                .h(px(34.))
+                .accessibility_label(format!("{} · {name}", t("ui.nav.settings")))
+                .tooltip(format!("{name} · {status}"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .min_w_0()
+                        .gap(theme::S1)
+                        .child(ui::product_photo::thumbnail(&entry.device.name, IconName::Headphones, 26.))
+                        .when(!collapsed, |d| {
+                            d.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(theme::FS_SMALL)
+                                    .child(name.clone()),
+                            )
+                        }),
+                )
+                .on_click(move |_, _, cx| app::open_device_settings(address.clone(), cx));
+            let on = model::stream_active(state);
+            let connect = ui::icon_button(
+                ("status-pill-connect", i),
+                if on { IconName::PlugDisconnected } else { IconName::Power },
+                format!("{} · {name}", model::connect_label(state)),
             )
-        })
-        .child(
+            .xsmall()
+            .w(px(24.))
+            .h(px(26.))
+            .text_color(if on { p.good_text } else { p.accent_fill })
+            .on_click(move |_, _, cx| {
+                let core = app::core(cx);
+                let Some(snap) = core.read(cx).snap() else { return };
+                let press = ui_model::view::home::card_press(snap, &entry);
+                let task = super::home::connect_entry(press, &entry, cx);
+                cx.spawn(async move |cx: &mut AsyncApp| {
+                    if let Err(error) = task.await {
+                        let _ = cx.update(|cx| app::notify(app::error_text(&error), app::NoticeKind::Error, cx));
+                    }
+                })
+                .detach();
+            });
             div()
+                .id(("status-pill", i))
                 .flex()
-                // A long state goes under the battery, not out of the block
-                .flex_wrap()
                 .items_center()
-                .gap_x(theme::S1)
-                .min_w_0()
-                .children(battery)
-                .child(div().min_w_0().max_w_full().text_color(st_text).child(model::pill_state_text(snap, state))),
-        )
-        // The codec, then its details below it, as on Home and in the tray (issue #86)
-        .when(info, |d| {
-            d.children(stream::codec_badge(CodecBadge { pill: true, ..CodecBadge::default() }, cx))
-                .children(entry.and_then(|e| stream::mic_row_under_dot(e, cx)))
-        });
-    block.items_start().py(theme::S2).px(theme::S3).child(div().pt(px(1.)).child(open)).child(text).into_any_element()
+                .gap(theme::S1)
+                .px(theme::S1)
+                .when(collapsed, |d| d.flex_col().py(theme::S1))
+                .rounded(theme::RADIUS)
+                .border_1()
+                .border_color(p.border)
+                .bg(p.surface)
+                .child(div().flex_1().min_w_0().child(open))
+                .child(div().flex_none().child(connect))
+        },
+    ))
 }
 
 /// The head of a crash's report, for the report and the copy

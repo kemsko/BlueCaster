@@ -254,7 +254,7 @@ impl MainWindow {
                 }),
             ))
             .child(screens::status::capture_sign(collapsed, cx))
-            .when(current != RouteName::Home, |nav| nav.child(screens::status::status_pills(collapsed, cx)))
+            .child(screens::status::status_pills(collapsed, cx))
     }
 }
 

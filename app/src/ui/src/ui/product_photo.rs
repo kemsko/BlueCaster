@@ -92,6 +92,10 @@ fn bounded_png(bytes: &[u8]) -> bool {
         })
 }
 
+pub fn thumbnail(name: &str, fallback: IconName, size: f32) -> impl IntoElement + use<> {
+    Thumbnail { product: Product::from_name(name), fallback, size: px(size) }
+}
+
 #[derive(IntoElement)]
 struct Thumbnail {
     product: Option<Product>,

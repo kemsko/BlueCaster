@@ -44,6 +44,29 @@ fn open(cx: &mut TestAppContext, auto: bool, codec: &str) -> (Harness, AnyWindow
     (h, w, view)
 }
 
+#[gpui_kit::test]
+fn four_compact_devices_fit_in_a_row(cx: &mut TestAppContext) {
+    let mut s = state(false, "sbc");
+    let first = s["devices"][0].clone();
+    s["devices"] = json!(
+        (1..=5)
+            .map(|id| {
+                let mut d = first.clone();
+                d["address"] = json!(format!("02:00:00:00:01:{id:02X}"));
+                d["name"] = json!(format!("Headset {id}"));
+                d
+            })
+            .collect::<Vec<_>>()
+    );
+    let mut h = Harness::start(cx, s);
+    let (w, _) = h.open_sized(cx, (1600., 900.), |window, cx| cx.new(|cx| Codecs::new(window, cx)));
+    let cards =
+        h.on(cx, w, |window, _| window.find_all("codec-advanced").into_iter().map(|e| e.bounds()).collect::<Vec<_>>());
+    assert_eq!(cards.len(), 5);
+    assert!(cards[..4].windows(2).all(|pair| pair[0].top() == pair[1].top() && pair[0].right() < pair[1].left()));
+    assert!(cards[4].top() > cards[0].bottom());
+}
+
 /// The test buds with aptX Adaptive (as the Bose QC Ultra), their profile
 /// on `codec` in `quality`, in developer mode (source timing is its)
 fn open_aptx(cx: &mut TestAppContext, codec: &str, quality: &str) -> (Harness, AnyWindowHandle) {

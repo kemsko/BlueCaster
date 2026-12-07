@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::Radio;
 use gpui_kit::component::scroll::ScrollableElement as _;
@@ -266,6 +266,7 @@ pub struct DevicePicker {
     /// once the core's list changed order)
     settings: HashMap<String, Entity<DeviceSettings>>,
     settings_open: Option<String>,
+    pub(crate) open_address: Option<String>,
     /// With manage: the saved list scrolls once to the device in use, else
     /// the one used last (the owner's page scrolls with the anchor's handle)
     focus: Option<ScrollAnchor>,
@@ -317,6 +318,7 @@ impl DevicePicker {
             rename_tried: false,
             settings: HashMap::new(),
             settings_open: None,
+            open_address: None,
             focus: None,
             drawn: false,
             show_saved: false,
@@ -920,10 +922,10 @@ impl DevicePicker {
                 &d.name,
                 subtitle.clone(),
                 fallback,
-                if saved_card { 64. } else { 46. },
+                if saved_card { 40. } else { 38. },
                 cx,
             );
-            let (tools, management) = if saved_card {
+            let (header, management) = if saved_card {
                 let action = t(if expanded { "modal.close" } else { "ui.nav.settings" });
                 let connection = self.core.read(cx).snap().and_then(|snap| {
                     let (address, _) = ui_model::profile::side_in_use(snap)?;
@@ -937,31 +939,39 @@ impl DevicePicker {
                     }
                     None => tag(t("device.tag_saved"), cx),
                 };
-                let header = div().flex().flex_wrap().items_center().gap(theme::S2).child(status).child(
-                    button(
-                        "device-settings",
-                        action.clone(),
-                        if expanded { ButtonKind::Subtle } else { ButtonKind::Default },
+                let header = div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::S1)
+                    .p(theme::S2)
+                    .child(
+                        Button::new("device-settings")
+                            .ghost()
+                            .w_full()
+                            .h(px(52.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .w_full()
+                                    .min_w_0()
+                                    .gap(theme::S2)
+                                    .child(identity.flex_1())
+                                    .child(icon(IconName::ChevronDown).small()),
+                            )
+                            .accessibility_label(format!("{action} · {label}"))
+                            .on_click(cx.listener({
+                                let key = key.clone();
+                                move |this, _, _, cx| {
+                                    this.settings_open = (!expanded).then(|| key.clone());
+                                    cx.notify();
+                                }
+                            })),
                     )
-                    .icon(icon(if expanded { IconName::ChevronDown } else { IconName::Settings }))
-                    .accessibility_label(format!("{action} · {label}"))
-                    .on_click(cx.listener({
-                        let key = key.clone();
-                        move |this, _, _, cx| {
-                            this.settings_open = (!expanded).then(|| key.clone());
-                            cx.notify();
-                        }
-                    })),
-                );
+                    .child(div().px(theme::S2).pb(theme::S1).child(status));
                 (header, Some(actions))
             } else {
-                (actions, None)
-            };
-            return div()
-                .id(SharedString::from(format!("row-{prefix}{key}")))
-                .flex()
-                .flex_col()
-                .child(
+                (
                     div()
                         .flex()
                         .flex_wrap()
@@ -969,10 +979,17 @@ impl DevicePicker {
                         .justify_between()
                         .gap(theme::S2)
                         .px(theme::S3)
-                        .py(if saved_card { theme::S3 } else { theme::S2 })
+                        .py(theme::S2)
                         .child(identity)
-                        .child(div().flex().flex_wrap().items_center().gap(theme::S2).child(tags).child(tools)),
+                        .child(div().flex().items_center().gap(theme::S2).child(tags).child(actions)),
+                    None,
                 )
+            };
+            return div()
+                .id(SharedString::from(format!("row-{prefix}{key}")))
+                .flex()
+                .flex_col()
+                .child(header)
                 .when(saved_card && expanded, |x| {
                     x.child(
                         div()
@@ -1185,6 +1202,7 @@ impl DevicePicker {
     /// the one used last) once it is drawn
     pub fn scroll_to_focus(&mut self, anchor: ScrollAnchor) {
         self.focus = Some(anchor);
+        self.drawn = false;
     }
 
     /// The Audio Devices screen (issue #86): the saved devices, each with
@@ -1205,12 +1223,18 @@ impl DevicePicker {
         self.settings.retain(|k, _| keys.contains(k));
         self.settings_open = self.settings_open.take().filter(|k| keys.contains(k));
         // The entry to scroll to: none for the first (the page shows it)
-        let focus = self.focus.as_ref().and_then(|_| crate::screens::codecs::focus_address(snap));
+        let target = self.open_address.clone();
+        let focus =
+            target.clone().or_else(|| self.focus.as_ref().and_then(|_| crate::screens::codecs::focus_address(snap)));
         let focus_at = focus.and_then(|f| {
             saved.iter().position(|d| {
                 d.address.eq_ignore_ascii_case(&f) || d.set_addresses.iter().any(|a| a.eq_ignore_ascii_case(&f))
             })
         });
+        if let Some(at) = focus_at.filter(|_| target.is_some()) {
+            self.settings_open = Some(keys[at].clone());
+        }
+        let tile_width = super::device_tile_width(window, cx);
         let mut entries = Vec::new();
         for (at, (d, key)) in saved.iter().zip(&keys).enumerate() {
             let expanded = self.props.settings && self.settings_open.as_ref() == Some(key);
@@ -1231,6 +1255,9 @@ impl DevicePicker {
                     .border_color(if expanded { p.accent_fill } else { p.border })
                     .rounded(theme::RADIUS_CARD)
                     .bg(p.surface)
+                    .when(self.props.settings, |d| {
+                        if expanded { d.flex_none().w_full() } else { d.flex_none().w(tile_width) }
+                    })
                     .when_some(anchor, |x, a| x.anchor_scroll(Some(a)))
                     .child(self.row(d, "s", cx))
                     .when_some(settings, |x, s| x.child(s)),
@@ -1247,13 +1274,26 @@ impl DevicePicker {
             }
         }
         self.drawn = true;
-        let saved_list = div().flex().flex_col().gap(theme::S3).map(|x| {
-            if entries.is_empty() {
-                x.child(Self::empty_line(t("ui.devices.none_saved"), cx))
-            } else {
-                x.children(entries)
-            }
-        });
+        if self.focus.is_none() {
+            self.open_address = None;
+        }
+        let saved_list = div()
+            .flex()
+            .gap(theme::S3)
+            .map(|d| {
+                if self.props.settings {
+                    d.flex_wrap().items_start().w_full().max_w(super::DEVICE_GRID_MAX)
+                } else {
+                    d.flex_col()
+                }
+            })
+            .map(|x| {
+                if entries.is_empty() {
+                    x.child(Self::empty_line(t("ui.devices.none_saved"), cx))
+                } else {
+                    x.children(entries)
+                }
+            });
         if self.props.add_apart {
             return div().flex().flex_col().gap(theme::S4).child(saved_list);
         }

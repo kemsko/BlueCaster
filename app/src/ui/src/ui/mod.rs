@@ -25,6 +25,15 @@ pub mod mixer;
 pub mod paired_devices;
 pub mod pairing_dialog;
 pub mod product_photo;
+
+pub const DEVICE_GRID_MAX: Pixels = px(1156.);
+
+pub fn device_tile_width(window: &Window, cx: &App) -> Pixels {
+    let available = dialog::page_inner_width(window, cx).min(DEVICE_GRID_MAX);
+    let gap = theme::S3;
+    let cols = [4., 3., 2.].into_iter().find(|&n| available >= px(230.) * n + gap * (n - 1.)).unwrap_or(1.);
+    ((available - gap * (cols - 1.)) / cols).min(px(280.))
+}
 pub mod signal_chain;
 pub mod stream;
 

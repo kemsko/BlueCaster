@@ -76,8 +76,19 @@ impl Devices {
         let picker = cx.new(|cx| {
             let mut p = DevicePicker::new(props, window, cx);
             p.scroll_to_focus(anchor);
+            p.open_address = app::state(cx).read(cx).device_settings_target.clone();
             p
         });
+        cx.subscribe(&app::state(cx), |this, state, _: &app::DeviceSettingsRequested, cx| {
+            let address = state.read(cx).device_settings_target.clone();
+            let anchor = ScrollAnchor::for_handle(this.scroll.clone());
+            this.picker.update(cx, |picker, cx| {
+                picker.open_address = address;
+                picker.scroll_to_focus(anchor);
+                cx.notify();
+            });
+        })
+        .detach();
         let add = cx.new(|cx| AddDevices::new(picker.clone(), cx));
         let mut this = Devices { core, devices: None, audio_key, picker, scroll, add };
         this.load(cx);

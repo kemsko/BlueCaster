@@ -903,31 +903,6 @@ pub fn mic_row(entry: &AudioEntry, cx: &App) -> Option<AnyElement> {
     )
 }
 
-/// The navigation's block: the button hangs out to the left, under the
-/// state's dot, so the line starts where the codec's box does
-pub fn mic_row_under_dot(entry: &AudioEntry, cx: &App) -> Option<AnyElement> {
-    // The dot's button (16) and the gap to the text (8), less the row's own gap
-    mic_row_with(entry, px(2.), px(-26.), cx)
-}
-
-fn mic_row_with(entry: &AudioEntry, gap: gpui_kit::Pixels, shift: gpui_kit::Pixels, cx: &App) -> Option<AnyElement> {
-    let core = app::core(cx);
-    let mic = mic_shown(core.read(cx).snap()?, entry.profile.as_ref());
-    let id: SharedString = format!("mic-badge-{}", entry.key).into();
-    // The device's equalizers at one click, before the microphone's button
-    Some(
-        div()
-            .flex()
-            .items_center()
-            .gap(gap)
-            .ml(shift)
-            .min_w_0()
-            .child(crate::ui::media_eq::eq_chip(entry, cx))
-            .when(mic, |d| d.children(headset_chip(entry, cx)).children(mic_badge(id, entry.profile.as_ref(), cx)))
-            .into_any_element(),
-    )
-}
-
 // ---------------------------------------------------------------------------
 // Link quality
 // ---------------------------------------------------------------------------

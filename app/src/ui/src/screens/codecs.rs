@@ -467,6 +467,7 @@ impl Render for Codecs {
         // shows it)
         let mut focus_at = None;
         let mut items: Vec<AnyElement> = Vec::new();
+        let tile_width = ui::device_tile_width(window, cx);
         let mut i = 0;
         while i < self.sections.len() {
             let (key, section) = &self.sections[i];
@@ -496,20 +497,17 @@ impl Render for Codecs {
             let (entry, state) = active.unwrap_or((first, StreamState::Idle));
             let expanded = self.expanded.as_ref() == Some(key);
             let action = t(if expanded { "modal.close" } else { "ui.settings.advanced" });
-            let button = ui::button(
-                "codec-advanced",
-                action.clone(),
-                if expanded { ButtonKind::Subtle } else { ButtonKind::Default },
-            )
-            .icon(icon(if expanded { IconName::ChevronDown } else { IconName::Settings }))
-            .accessibility_label(format!("{action} · {}", entry.name))
-            .on_click(cx.listener({
-                let key = key.clone();
-                move |this, _, _, cx| {
-                    this.expanded = (!expanded).then(|| key.clone());
-                    cx.notify();
-                }
-            }));
+            let button = ui::button("codec-advanced", "", ButtonKind::Subtle)
+                .w_full()
+                .h(px(52.))
+                .accessibility_label(format!("{action} · {}", entry.name))
+                .on_click(cx.listener({
+                    let key = key.clone();
+                    move |this, _, _, cx| {
+                        this.expanded = (!expanded).then(|| key.clone());
+                        cx.notify();
+                    }
+                }));
             let p = *cx.palette();
             let addresses = device_macs(&sides).join(", ");
             let details = expanded.then(|| {
@@ -548,45 +546,59 @@ impl Render for Codecs {
                     .children(pair.iter().map(|(_, _, le)| le.clone()))
             });
             let name = if entry.name.is_empty() { t("device.name_unknown") } else { entry.name.clone() };
+            let is_anchor = self.scroll_pending && focus_at == Some(items.len()) && !items.is_empty();
             items.push(
                 ui::card(cx)
                     .id(SharedString::from(format!("codec-device-{key}")))
                     .min_w_0()
+                    .flex_none()
+                    .map(|d| if expanded { d.w_full() } else { d.w(tile_width) })
+                    .p(theme::S2)
+                    .gap(theme::S2)
+                    .when(is_anchor, |d| d.anchor_scroll(Some(self.anchor.clone())))
                     .when(expanded, |d| d.border_color(p.accent_fill))
+                    .child(
+                        button.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .w_full()
+                                .min_w_0()
+                                .gap(theme::S2)
+                                .child(
+                                    product_photo::identity(
+                                        name,
+                                        &entry.device.name,
+                                        addresses,
+                                        IconName::Headphones,
+                                        40.,
+                                        cx,
+                                    )
+                                    .flex_1(),
+                                )
+                                .child(icon(IconName::ChevronDown).small()),
+                        ),
+                    )
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .items_center()
                             .justify_between()
-                            .gap(theme::S3)
-                            .child(product_photo::identity(
-                                name,
-                                &entry.device.name,
-                                addresses,
-                                IconName::Headphones,
-                                64.,
-                                cx,
-                            ))
+                            .gap(theme::S2)
+                            .px(theme::S2)
+                            .pb(theme::S1)
                             .child(
                                 div()
                                     .flex()
-                                    .flex_wrap()
                                     .items_center()
-                                    .gap(theme::S3)
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(theme::S2)
-                                            .text_size(theme::FS_SMALL)
-                                            .text_color(p.text_2)
-                                            .child(dot(state_colors(state, &p).0).size(px(8.)))
-                                            .child(state_label(state)),
-                                    )
-                                    .child(div().w(px(140.)).child(crate::screens::home::codec_picker(entry, cx)))
-                                    .child(button),
-                            ),
+                                    .gap(theme::S2)
+                                    .text_size(theme::FS_SMALL)
+                                    .text_color(p.text_2)
+                                    .child(dot(state_colors(state, &p).0).size(px(8.)))
+                                    .child(state_label(state)),
+                            )
+                            .child(div().w(px(100.)).child(crate::screens::home::codec_picker(entry, cx))),
                     )
                     .children(details)
                     .into_any_element(),
@@ -595,14 +607,7 @@ impl Render for Codecs {
         }
         if self.scroll_pending {
             match focus_at.filter(|&at| at > 0) {
-                Some(at) => {
-                    let item = std::mem::replace(&mut items[at], div().into_any_element());
-                    items[at] = div()
-                        .id("codecs-focus")
-                        .min_w_0()
-                        .anchor_scroll(Some(self.anchor.clone()))
-                        .child(item)
-                        .into_any_element();
+                Some(_) => {
                     if self.drawn {
                         self.scroll_pending = false;
                         self.anchor.scroll_to(window, cx);
@@ -614,7 +619,11 @@ impl Render for Codecs {
             }
         }
         self.drawn = true;
-        page.children(items).child(options).into_any_element()
+        page.child(
+            div().flex().flex_wrap().items_start().gap(theme::S3).w_full().max_w(ui::DEVICE_GRID_MAX).children(items),
+        )
+        .child(options)
+        .into_any_element()
     }
 }
 
