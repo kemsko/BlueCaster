@@ -263,19 +263,29 @@ impl Render for Home {
                 .child(add_device("home-add-first", ButtonKind::Strong))
                 .into_any_element()
         } else {
-            let width = ui::device_tile_width(window, cx);
+            let available = ui::dialog::page_inner_width(window, cx).min(ui::DEVICE_GRID_MAX);
+            let gap = theme::S3;
+            let columns = (1..=self.cards.len().min(4))
+                .rev()
+                .find(|&n| available >= px(230.) * n as f32 + gap * (n - 1) as f32)
+                .unwrap_or(1);
+            let width = ((available - gap * (columns - 1) as f32) / columns as f32).min(px(360.));
             div()
                 .flex()
-                .flex_wrap()
                 .items_start()
-                .gap(theme::S3)
+                .gap(gap)
                 .w_full()
                 .max_w(ui::DEVICE_GRID_MAX)
-                .children(
-                    self.cards
-                        .iter()
-                        .map(|card| div().flex().flex_col().flex_none().w(width).min_w_0().child(card.clone())),
-                )
+                .children((0..columns).map(|column| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w(width)
+                        .min_w_0()
+                        .gap(gap)
+                        .children(self.cards.iter().skip(column).step_by(columns).cloned())
+                }))
                 .into_any_element()
         };
 
