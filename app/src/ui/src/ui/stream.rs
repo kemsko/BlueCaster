@@ -472,15 +472,23 @@ pub fn bud_batteries(key: &str, s: &StreamStatus, cx: &App) -> Option<AnyElement
             .flex_wrap()
             .items_center()
             // Close lines when they wrap (#595)
-            .gap_x(theme::S4)
+            .gap_x(theme::S2)
             .gap_y(theme::S1)
+            .text_size(theme::FS_SMALL)
             .children(parts.into_iter().enumerate().map(|(i, part)| {
                 div()
                     .flex()
                     .items_center()
                     .gap(theme::S1)
                     .child(div().text_color(p.text_2).child(part.label))
-                    .child(battery_level(SharedString::from(format!("bud-{key}-{i}")), Some(part.percent), false, cx))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("bud-{key}-{i}")))
+                            .test_support()
+                            .role(Role::Image)
+                            .aria_label(model::battery_text(Some(part.percent)))
+                            .child(format!("{}%", part.percent)),
+                    )
                     .when(part.charging, |d| d.child(icon(IconName::Flash).xsmall().text_color(p.good)))
             }))
             .into_any_element(),

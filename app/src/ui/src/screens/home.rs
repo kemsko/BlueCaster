@@ -410,6 +410,14 @@ impl Render for DeviceCard {
         let buds = card.live.then(|| bud_batteries(&key, stream, cx)).flatten();
         let noise = card.live.then(|| noise_row(&key, stream, cx)).flatten();
         let has_buds = buds.is_some();
+        let battery_summary = stream
+            .buds
+            .as_ref()
+            .and_then(|buds| buds.left.zip(buds.right))
+            .map(|(left, right)| {
+                (u16::from(left.percent.min(100)) + u16::from(right.percent.min(100))).div_ceil(2) as u8
+            })
+            .or(stream.battery);
         let earbuds = (has_buds || noise.is_some())
             .then(|| div().flex().flex_col().gap(theme::S3).min_w_0().children(buds).children(noise));
         // The device, battery and state, the codec; the sidebar shows the same
@@ -432,12 +440,6 @@ impl Render for DeviceCard {
             .gap(theme::S2)
             .min_w_0()
             .text_size(theme::FS_SMALL)
-            // Each bud and the case, when the earbuds report them, go on a
-            // row of their own below (#595)
-            .when(card.battery && !has_buds, |d| {
-                d.child(battery_level(SharedString::from(format!("battery-{key}")), stream.battery, false, cx))
-                    .child(div().text_color(p.text_2).child("|"))
-            })
             .child(
                 div()
                     .flex()
@@ -452,7 +454,10 @@ impl Render for DeviceCard {
                     .when(card.dot, |d| d.child(div().flex_none().pt(px(8.)).child(dot(dot_color))))
                     // An error's text is in the panel above, with its fix
                     .child(div().min_w_0().child(card.status.clone())),
-            );
+            )
+            .when(card.battery || has_buds, |d| {
+                d.child(battery_level(SharedString::from(format!("battery-{key}")), battery_summary, false, cx))
+            });
         let codec = card
             .live
             .then(|| {
