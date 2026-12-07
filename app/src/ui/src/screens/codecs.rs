@@ -61,6 +61,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -292,7 +293,6 @@ pub struct Codecs {
     core: Entity<Core>,
     /// By key: a device keeps its section (and an open dialog) across updates
     sections: Vec<(String, Entity<DeviceCodecs>)>,
-    expanded: Option<String>,
     /// The PC's output devices with their formats (the headset microphone's
     /// output, Auto matching them in developer mode), again when the window
     /// comes back (changed in Windows meanwhile)
@@ -339,7 +339,6 @@ impl Codecs {
         let mut this = Codecs {
             core,
             sections: Vec::new(),
-            expanded: None,
             audio_devices: Rc::new(Vec::new()),
             audio_key,
             anchor: ScrollAnchor::for_handle(scroll.clone()),
@@ -386,7 +385,6 @@ impl Codecs {
             };
             self.sections.push((key, section));
         }
-        self.expanded = self.expanded.take().filter(|key| self.sections.iter().any(|(k, _)| k == key));
     }
 
     fn set_hide(&mut self, hide: bool, cx: &mut Context<Self>) {
@@ -467,7 +465,9 @@ impl Render for Codecs {
         // shows it)
         let mut focus_at = None;
         let mut items: Vec<AnyElement> = Vec::new();
-        let tile_width = ui::device_tile_width(window, cx);
+        let available = ui::dialog::page_inner_width(window, cx).min(px(1140.));
+        let columns = [3., 2.].into_iter().find(|&n| available >= px(324.) * n + theme::S3 * (n - 1.)).unwrap_or(1.);
+        let tile_width = ((available - theme::S3 * (columns - 1.)) / columns).min(px(372.));
         let mut i = 0;
         while i < self.sections.len() {
             let (key, section) = &self.sections[i];
@@ -495,56 +495,26 @@ impl Render for Codecs {
                 (!matches!(state, StreamState::Idle | StreamState::Error)).then_some((*e, state))
             });
             let (entry, state) = active.unwrap_or((first, StreamState::Idle));
-            let expanded = self.expanded.as_ref() == Some(key);
-            let action = t(if expanded { "modal.close" } else { "ui.settings.advanced" });
-            let button = ui::button("codec-advanced", "", ButtonKind::Subtle)
-                .w_full()
-                .h(px(52.))
-                .accessibility_label(format!("{action} · {}", entry.name))
-                .on_click(cx.listener({
-                    let key = key.clone();
-                    move |this, _, _, cx| {
-                        this.expanded = (!expanded).then(|| key.clone());
-                        cx.notify();
-                    }
-                }));
             let p = *cx.palette();
             let addresses = device_macs(&sides).join(", ");
-            let details = expanded.then(|| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(theme::S3)
-                    .pt(theme::S3)
-                    .border_t_1()
-                    .border_color(p.border)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .justify_between()
-                            .items_center()
-                            .gap(theme::S2)
-                            .child(
-                                div()
-                                    .text_size(theme::FS_SMALL)
-                                    .font_family(theme::FONT_MONO)
-                                    .text_color(p.text_2)
-                                    .child(addresses.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap(theme::S3)
-                                    .child(eq_head(&sides, first, cx))
-                                    .children(pair.is_some().then(|| start_in(&snap, classic_or_le, cx)).flatten()),
-                            ),
-                    )
-                    .child(section.clone())
-                    .children(pair.iter().map(|(_, _, le)| le.clone()))
-            });
+            let controls = div()
+                .flex()
+                .flex_col()
+                .gap(theme::S2)
+                .pt(theme::S2)
+                .border_t_1()
+                .border_color(p.border)
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(theme::S2)
+                        .child(eq_head(&sides, first, cx))
+                        .children(pair.is_some().then(|| start_in(&snap, classic_or_le, cx)).flatten()),
+                )
+                .child(section.clone())
+                .children(pair.iter().map(|(_, _, le)| le.clone()));
             let name = if entry.name.is_empty() { t("device.name_unknown") } else { entry.name.clone() };
             let is_anchor = self.scroll_pending && focus_at == Some(items.len()) && !items.is_empty();
             items.push(
@@ -552,33 +522,18 @@ impl Render for Codecs {
                     .id(SharedString::from(format!("codec-device-{key}")))
                     .min_w_0()
                     .flex_none()
-                    .map(|d| if expanded { d.w_full() } else { d.w(tile_width) })
+                    .w(tile_width)
                     .p(theme::S2)
                     .gap(theme::S2)
                     .when(is_anchor, |d| d.anchor_scroll(Some(self.anchor.clone())))
-                    .when(expanded, |d| d.border_color(p.accent_fill))
-                    .child(
-                        button.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .w_full()
-                                .min_w_0()
-                                .gap(theme::S2)
-                                .child(
-                                    product_photo::identity(
-                                        name,
-                                        &entry.device.name,
-                                        addresses,
-                                        IconName::Headphones,
-                                        40.,
-                                        cx,
-                                    )
-                                    .flex_1(),
-                                )
-                                .child(icon(IconName::ChevronDown).small()),
-                        ),
-                    )
+                    .child(div().id("codec-device-header").test_support().px(theme::S1).child(product_photo::identity(
+                        name,
+                        &entry.device.name,
+                        addresses,
+                        IconName::Headphones,
+                        38.,
+                        cx,
+                    )))
                     .child(
                         div()
                             .flex()
@@ -600,7 +555,7 @@ impl Render for Codecs {
                             )
                             .child(div().w(px(100.)).child(crate::screens::home::codec_picker(entry, cx))),
                     )
-                    .children(details)
+                    .child(controls)
                     .into_any_element(),
             );
             i += 1 + usize::from(pair.is_some());
@@ -619,11 +574,9 @@ impl Render for Codecs {
             }
         }
         self.drawn = true;
-        page.child(
-            div().flex().flex_wrap().items_start().gap(theme::S3).w_full().max_w(ui::DEVICE_GRID_MAX).children(items),
-        )
-        .child(options)
-        .into_any_element()
+        page.child(div().flex().flex_wrap().items_start().gap(theme::S3).w_full().max_w(px(1140.)).children(items))
+            .child(options)
+            .into_any_element()
     }
 }
 

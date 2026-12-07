@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::spinner::Spinner;
@@ -20,7 +21,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, AnyView, App, AppContext as _, AsyncApp, BoxShadow, Context, Div,
-    ElementId, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    ElementId, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     SharedString, StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, point, px,
 };
 use ipc::{
@@ -444,6 +445,9 @@ pub fn battery_level(id: impl Into<ElementId>, percent: Option<u8>, sub: bool, c
     let number = if percent.is_some() { format!("{level}%") } else { "?".to_owned() };
     div()
         .id(id)
+        .test_support()
+        .role(Role::Image)
+        .aria_label(model::battery_text(percent))
         .flex()
         .items_center()
         .gap(theme::S2)

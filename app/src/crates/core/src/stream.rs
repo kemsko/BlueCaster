@@ -2439,6 +2439,18 @@ pub(crate) fn run(inner: &Arc<Inner>, req: StreamRequest) {
         inner.start_apple(host.clone(), req.device);
         AppleMark(inner)
     });
+    // A separate read-only session for earbuds exposing HeyMelody. The
+    // Realme family also uses the shared service UUID on some models.
+    let heymelody = !stopped()
+        && !airpods
+        && vendor::mode(vendor::OPPO) != vendor::Mode::Never
+        && (req.device_name.split_whitespace().next().is_some_and(|brand| brand.eq_ignore_ascii_case("realme"))
+            || records
+                .get(&host, req.device)
+                .is_some_and(|r| vendor::vendor(vendor::OPPO).is_some_and(|v| v.lists_own_service(r))));
+    let poll_buds =
+        |host: &Arc<BtHost>| vendor::oppo::BatterySession::start(host.clone(), req.device, inner.event_sender());
+    let mut bud_session = heymelody.then(|| poll_buds(&host)).flatten();
 
     // Headphone volume and a Windows volume act as one (volume_sync.rs)
     let mut volume_choice = crate::volume_sync::EndpointChoice::for_stream(&req.volume_sync, &source);
@@ -2864,6 +2876,7 @@ pub(crate) fn run(inner: &Arc<Inner>, req: StreamRequest) {
         } else {
             (StreamState::Reconnecting, "status.connection_lost")
         };
+        drop(bud_session.take());
         inner.notify(lost_state, Msg::new(lost_msg));
         let reconnect_start = Instant::now();
 
@@ -3107,6 +3120,9 @@ pub(crate) fn run(inner: &Arc<Inner>, req: StreamRequest) {
         // The control channel went with the connection
         if airpods {
             inner.start_apple(host.clone(), req.device);
+        }
+        if heymelody {
+            bud_session = poll_buds(&host);
         }
     }
 

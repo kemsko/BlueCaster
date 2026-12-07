@@ -470,6 +470,32 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn both_surfaces_show_two_distinct_battery_values(cx: &mut TestAppContext) {
+        let address = "02:00:00:00:00:11";
+        let mut s = snapshot();
+        s["devices"] = json!([device(address, "Test earbuds")]);
+        s["profiles"] = json!([profile("Buds", address, "Test earbuds", json!({}))]);
+        s["stream"]["profile"] = json!("Buds");
+        s["stream"]["state"] = json!("streaming");
+        s["stream"]["battery"] = json!(78);
+        s["stream"]["buds"] = json!({"left":{"percent":88,"charging":false},"right":{"percent":78,"charging":false}});
+        let mut h = Harness::start(cx, s);
+        let (fly, _) = h.open_sized(cx, (FLYOUT_WIDTH, FLYOUT_HEIGHT), |w, cx| cx.new(|cx| FlyoutRoot::new(w, cx)));
+        let (home, _) = h.open_sized(cx, (1000., 700.), |w, cx| cx.new(|cx| screens::home::Home::new(w, cx)));
+        for (window, key) in [(fly, format!("fly-{address}")), (home, address.to_owned())] {
+            let labels = h.on(cx, window, |w, _| {
+                [0, 1].map(|i| {
+                    w.find(gpui_kit::SharedString::from(format!("bud-{key}-{i}")))
+                        .label()
+                        .unwrap_or_default()
+                        .to_owned()
+                })
+            });
+            assert!(labels[0].contains("88") && labels[1].contains("78"), "{labels:?}");
+        }
+    }
+
+    #[gpui_kit::test]
     fn windows_output_targets_the_current_bluetooth_device_via_the_cable(cx: &mut TestAppContext) {
         let address = "02:00:00:00:00:11";
         let mut s = snapshot();

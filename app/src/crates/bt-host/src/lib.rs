@@ -529,6 +529,8 @@ pub enum HostEvent {
     Volume(u8),
     /// The headphones reported their battery level (percent)
     Battery(u8),
+    /// Earbud levels with a side identified by the LE Battery Service.
+    EarbudBattery { left: Option<u8>, right: Option<u8> },
     /// The headphones refused the HFP connection that reports the battery
     /// level, typically because another device (a phone) holds their HFP
     BatteryRefused,

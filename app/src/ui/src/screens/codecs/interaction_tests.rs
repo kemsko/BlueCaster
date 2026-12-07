@@ -31,21 +31,15 @@ fn state(auto: bool, codec: &str) -> Value {
     s
 }
 
-fn open_compact(cx: &mut TestAppContext, auto: bool, codec: &str) -> (Harness, AnyWindowHandle, Entity<Codecs>) {
+fn open(cx: &mut TestAppContext, auto: bool, codec: &str) -> (Harness, AnyWindowHandle, Entity<Codecs>) {
     let mut h = Harness::start(cx, state(auto, codec));
     h.answer("audio.devices", Answer::Ok(json!([])));
     let (w, view) = h.open_sized(cx, (1000., 1400.), |window, cx| cx.new(|cx| Codecs::new(window, cx)));
     (h, w, view)
 }
 
-fn open(cx: &mut TestAppContext, auto: bool, codec: &str) -> (Harness, AnyWindowHandle, Entity<Codecs>) {
-    let (mut h, w, view) = open_compact(cx, auto, codec);
-    h.on(cx, w, |window, cx| window.click("codec-advanced", cx));
-    (h, w, view)
-}
-
 #[gpui_kit::test]
-fn four_compact_devices_fit_in_a_row(cx: &mut TestAppContext) {
+fn three_fixed_width_devices_fit_in_a_row(cx: &mut TestAppContext) {
     let mut s = state(false, "sbc");
     let first = s["devices"][0].clone();
     s["devices"] = json!(
@@ -60,11 +54,12 @@ fn four_compact_devices_fit_in_a_row(cx: &mut TestAppContext) {
     );
     let mut h = Harness::start(cx, s);
     let (w, _) = h.open_sized(cx, (1600., 900.), |window, cx| cx.new(|cx| Codecs::new(window, cx)));
-    let cards =
-        h.on(cx, w, |window, _| window.find_all("codec-advanced").into_iter().map(|e| e.bounds()).collect::<Vec<_>>());
+    let cards = h.on(cx, w, |window, _| {
+        window.find_all("codec-device-header").into_iter().map(|e| e.bounds()).collect::<Vec<_>>()
+    });
     assert_eq!(cards.len(), 5);
-    assert!(cards[..4].windows(2).all(|pair| pair[0].top() == pair[1].top() && pair[0].right() < pair[1].left()));
-    assert!(cards[4].top() > cards[0].bottom());
+    assert!(cards[..3].windows(2).all(|pair| pair[0].top() == pair[1].top() && pair[0].right() < pair[1].left()));
+    assert!(cards[3].top() > cards[0].bottom());
 }
 
 /// The test buds with aptX Adaptive (as the Bose QC Ultra), their profile
@@ -82,7 +77,6 @@ fn open_aptx(cx: &mut TestAppContext, codec: &str, quality: &str) -> (Harness, A
     let mut h = Harness::start(cx, s);
     h.answer("audio.devices", Answer::Ok(json!([])));
     let (w, _view) = h.open_sized(cx, (1000., 1400.), |window, cx| cx.new(|cx| Codecs::new(window, cx)));
-    h.on(cx, w, |window, cx| window.click("codec-advanced", cx));
     (h, w)
 }
 
@@ -115,10 +109,10 @@ fn focus_card(h: &mut Harness, cx: &mut TestAppContext, w: AnyWindowHandle, view
 }
 
 #[gpui_kit::test]
-fn the_compact_card_can_change_codecs_without_opening_advanced(cx: &mut TestAppContext) {
-    let (mut h, w, _) = open_compact(cx, false, "sbc");
+fn codec_controls_stay_visible_before_and_after_a_change(cx: &mut TestAppContext) {
+    let (mut h, w, _) = open(cx, false, "sbc");
     let more = SharedString::from(format!("codec-{ADDR}-aac-more"));
-    assert!(h.on(cx, w, |window, _| window.try_find(more.clone()).is_none()));
+    assert!(h.on(cx, w, |window, _| window.try_find(more.clone()).is_some()));
 
     h.on(cx, w, |window, cx| window.click(SharedString::from(format!("codec-{ADDR}")), cx));
     let aac = h.on(cx, w, |window, _| {
@@ -127,10 +121,7 @@ fn the_compact_card_can_change_codecs_without_opening_advanced(cx: &mut TestAppC
     h.on(cx, w, |window, cx| crate::testing::click_at(window, aac, cx));
     assert_eq!(h.last_saved()["codec"], "aac");
 
-    h.on(cx, w, |window, cx| window.click("codec-advanced", cx));
     assert!(h.on(cx, w, |window, _| window.try_find(more.clone()).is_some()));
-    h.on(cx, w, |window, cx| window.click("codec-advanced", cx));
-    assert!(h.on(cx, w, |window, _| window.try_find(more).is_none()));
 }
 
 #[gpui_kit::test]

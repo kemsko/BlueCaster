@@ -1,10 +1,10 @@
-//! BAS client (Battery Service, 0x180F): the headset's battery level, read
-//! once and followed by notifications (experimental). With a set of
-//! earbuds each side has its own service; the lowest level is reported.
+//! Standard Bluetooth Battery Service. Separate levels are exposed only when
+//! the device identifies the side through the SIG descriptor or LE Audio location.
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::Sender;
 
+use le_audio::defs::{LOCATION_FRONT_LEFT, LOCATION_FRONT_RIGHT};
 use tracing::{info, warn};
 
 use super::super::LeDeviceId;
@@ -15,45 +15,48 @@ use crate::HostEvent;
 
 const UUID_SERVICE_BAS: u16 = 0x180F;
 const UUID_BATTERY_LEVEL: u16 = 0x2A19;
+const UUID_PRESENTATION_FORMAT: u16 = 0x2904;
 
-/// The levels of the devices on the link: what to report
-#[derive(Default)]
-struct Levels(BTreeMap<u32, u8>);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Side {
+    Left,
+    Right,
+}
 
-impl Levels {
-    fn set(&mut self, dev: u32, percent: u8) -> u8 {
-        self.0.insert(dev, percent.min(100));
-        self.lowest().unwrap_or(0)
-    }
-
-    /// Drops a device; the lowest of those left
-    fn remove(&mut self, dev: u32) -> Option<u8> {
-        self.0.remove(&dev);
-        self.lowest()
-    }
-
-    fn lowest(&self) -> Option<u8> {
-        self.0.values().copied().min()
+fn presentation_side(bytes: &[u8]) -> Option<Side> {
+    match bytes {
+        // Format, exponent, unit (two bytes), namespace (1 = Bluetooth SIG),
+        // then the namespace description in little-endian order.
+        [_, _, _, _, 1, 0x0D, 0x01] => Some(Side::Left),
+        [_, _, _, _, 1, 0x0E, 0x01] => Some(Side::Right),
+        _ => None,
     }
 }
 
 pub struct BasModule {
     events: Sender<HostEvent>,
-    /// The setting is on (else nothing is read)
     enabled: bool,
-    levels: Levels,
+    levels: BTreeMap<(LeDeviceId, u16), (u8, Option<Side>)>,
 }
 
 impl BasModule {
-    fn on_level(ctx: &mut LeCtx<'_>, id: LeDeviceId, value: &[u8]) {
-        let Some(&percent) = value.first() else {
-            tracing::debug!("BAS: device {}: empty Battery Level", id.0);
-            return;
-        };
+    fn publish(&self, had_sides: bool) {
+        let side = |target| self.levels.values().filter(|(_, side)| *side == Some(target)).map(|(v, _)| *v).min();
+        let (left, right) = (side(Side::Left), side(Side::Right));
+        if left.is_some() || right.is_some() || had_sides {
+            let _ = self.events.send(HostEvent::EarbudBattery { left, right });
+        }
+        if let Some(level) = self.levels.values().map(|(level, _)| *level).min() {
+            let _ = self.events.send(HostEvent::Battery(level));
+        }
+    }
+
+    fn on_level(ctx: &mut LeCtx<'_>, id: LeDeviceId, handle: u16, side: Option<Side>, value: &[u8]) {
+        let Some(&percent) = value.first().filter(|&&v| v <= 100) else { return };
         let Some(m) = ctx.module_mut::<BasModule>() else { return };
-        let lowest = m.levels.set(id.0, percent);
-        info!("BAS: device {}: battery {percent}% (reported {lowest}%)", id.0);
-        let _ = m.events.send(HostEvent::Battery(lowest));
+        if m.levels.insert((id, handle), (percent, side)) != Some((percent, side)) {
+            m.publish(false);
+        }
     }
 }
 
@@ -67,42 +70,80 @@ impl LeModule for BasModule {
             return;
         }
         let Some(d) = ctx.device(dev) else { return };
-        let Some(chr) = d.find_char(UUID_SERVICE_BAS, UUID_BATTERY_LEVEL).cloned() else {
-            tracing::debug!("BAS: {}: no Battery Level", d.addr);
-            return;
+        let chars: Vec<_> = d
+            .services
+            .iter()
+            .filter(|s| s.uuid16 == UUID_SERVICE_BAS)
+            .flat_map(|s| &s.chars)
+            .filter(|c| c.uuid16 == UUID_BATTERY_LEVEL)
+            .cloned()
+            .collect();
+        let location = match (chars.len(), d.sink_locations) {
+            (1, LOCATION_FRONT_LEFT) => Some(Side::Left),
+            (1, LOCATION_FRONT_RIGHT) => Some(Side::Right),
+            _ => None,
         };
         let con = d.acl;
-        let addr = d.addr.to_string();
-        info!("BAS: {addr}: Battery Level (0x{:04x})", chr.value_handle);
-        let gatt = ctx.gatt();
-        gatt.listen(con, chr.value_handle, Box::new(move |ctx, value| BasModule::on_level(ctx, dev, value)));
-        // Notifications are optional in BAS: a refusal is no problem
-        gatt.subscribe(con, &chr, false, None);
-        gatt.read(
-            con,
-            chr.value_handle,
-            Box::new(move |ctx, status, value| {
-                if status == 0 {
-                    BasModule::on_level(ctx, dev, value);
-                } else if status != ATT_ERROR_HCI_DISCONNECT_RECEIVED {
-                    warn!("BAS: reading the Battery Level failed (0x{status:02x})");
-                }
-            }),
-        );
+        for chr in chars {
+            let handle = chr.value_handle;
+            let Some(start) = handle.checked_add(1) else { continue };
+            let end = chr.end_handle;
+            let listen = move |ctx: &mut LeCtx<'_>, side| {
+                let gatt = ctx.gatt();
+                gatt.listen(
+                    con,
+                    handle,
+                    Box::new(move |ctx, value| BasModule::on_level(ctx, dev, handle, side, value)),
+                );
+                gatt.subscribe(con, &chr, false, None);
+                gatt.read(
+                    con,
+                    handle,
+                    Box::new(move |ctx, status, value| {
+                        if status == 0 {
+                            BasModule::on_level(ctx, dev, handle, side, value);
+                        } else if status != ATT_ERROR_HCI_DISCONNECT_RECEIVED {
+                            warn!("BAS: reading the Battery Level failed (0x{status:02x})");
+                        }
+                    }),
+                );
+            };
+            info!("BAS: Battery Level (0x{handle:04x})");
+            if start <= end {
+                ctx.gatt().read_by_type(
+                    con,
+                    start,
+                    end,
+                    UUID_PRESENTATION_FORMAT,
+                    Box::new(move |ctx, status, values| {
+                        if status != ATT_ERROR_HCI_DISCONNECT_RECEIVED {
+                            let side = values.first().and_then(|(_, data)| presentation_side(data)).or(location);
+                            listen(ctx, side);
+                        }
+                    }),
+                );
+            } else {
+                listen(ctx, location);
+            }
+        }
     }
 
     fn on_disconnected(&mut self, _ctx: &mut LeCtx<'_>, dev: LeDeviceId, _reason: u8) {
-        self.levels.remove(dev.0);
+        let had_sides = self.levels.iter().any(|((id, _), (_, side))| *id == dev && side.is_some());
+        self.levels.retain(|(id, _), _| *id != dev);
+        if had_sides {
+            self.publish(true);
+        }
     }
 
     fn on_stack_deinit(&mut self) {
-        self.levels = Levels::default();
+        self.levels.clear();
     }
 }
 
 pub fn create(setup: &mut LeModuleSetup) -> LeModuleEntry {
     LeModuleEntry {
-        module: Box::new(BasModule { events: setup.events.clone(), enabled: setup.battery, levels: Levels::default() }),
+        module: Box::new(BasModule { events: setup.events.clone(), enabled: setup.battery, levels: BTreeMap::new() }),
         hooks: None,
     }
 }
@@ -112,14 +153,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_lowest_level_of_the_devices_is_reported() {
-        let mut l = Levels::default();
-        assert_eq!(l.lowest(), None);
-        assert_eq!(l.set(0, 80), 80);
-        assert_eq!(l.set(1, 60), 60);
-        assert_eq!(l.set(0, 90), 60);
-        assert_eq!(l.set(1, 255), 90, "levels above 100 are clamped");
-        assert_eq!(l.remove(0), Some(100));
-        assert_eq!(l.remove(1), None);
+    fn only_bluetooth_sig_side_identifiers_name_the_batteries() {
+        assert_eq!(presentation_side(&[4, 0, 0xad, 0x27, 1, 0x0d, 1]), Some(Side::Left));
+        assert_eq!(presentation_side(&[4, 0, 0xad, 0x27, 1, 0x0e, 1]), Some(Side::Right));
+        assert_eq!(presentation_side(&[4, 0, 0xad, 0x27, 2, 0x0e, 1]), None);
+        assert_eq!(presentation_side(&[4, 0, 0xad, 0x27, 1, 1, 1]), None);
     }
 }

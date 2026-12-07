@@ -17,9 +17,11 @@
 //! with Hi-Res off was left out): a write that brings nothing is undone.
 
 use std::collections::VecDeque;
+use std::sync::{Arc, Condvar, Mutex, mpsc::Sender};
 use std::time::{Duration, Instant};
 
 use bt_host::BtHost;
+use ipc::{BudBattery, BudsStatus};
 
 use super::channel::{Channel, Place, Received};
 
@@ -33,6 +35,7 @@ const START: u8 = 0xAA;
 const ANSWER: u16 = 0x8000;
 const CAPABILITIES_READ: u16 = 0x0100;
 const PRODUCT_READ: u16 = 0x0103;
+const BATTERY_READ: u16 = 0x0106;
 const FEATURES_READ: u16 = 0x010D;
 const CODEC_READ: u16 = 0x0114;
 const FEATURE_WRITE: u16 = 0x0403;
@@ -329,9 +332,91 @@ pub fn set_hi_res_off(host: &BtHost, addr: [u8; 6]) -> Option<Taken> {
     Link::open(host, addr)?.write(FEATURE_WRITE, &[HI_RES, 0])
 }
 
+/// Read-only earbud battery polling over the existing HeyMelody transport.
+/// Protocol reference: QuickBuds, docs/PROTOCOL.md, section 7.
+pub struct BatterySession(Arc<(Mutex<bool>, Condvar)>);
+
+impl BatterySession {
+    pub fn start(host: Arc<BtHost>, device: [u8; 6], events: Sender<crate::service::ServiceEvent>) -> Option<Self> {
+        let cancel = Arc::new((Mutex::new(false), Condvar::new()));
+        let worker = cancel.clone();
+        std::thread::Builder::new()
+            .name("earbud-battery".into())
+            .spawn(move || {
+                let Some(mut link) = Link::open(&host, device) else { return };
+                let mut previous = None;
+                loop {
+                    let battery = match link.request(BATTERY_READ, &[]) {
+                        Reply::Answer(payload) => battery_report(&payload),
+                        Reply::NoAnswer | Reply::Closed => None,
+                    };
+                    let stopped = worker.0.lock().unwrap_or_else(|e| e.into_inner());
+                    if *stopped {
+                        break;
+                    }
+                    if previous != battery {
+                        if events.send(crate::service::ServiceEvent::Buds(battery.clone())).is_err() {
+                            break;
+                        }
+                        previous = battery.clone();
+                    }
+                    if battery.is_none() {
+                        break;
+                    }
+                    let (stopped, _) = worker
+                        .1
+                        .wait_timeout_while(stopped, Duration::from_secs(45), |stop| !*stop)
+                        .unwrap_or_else(|e| e.into_inner());
+                    if *stopped {
+                        break;
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self(cancel))
+    }
+}
+
+impl Drop for BatterySession {
+    fn drop(&mut self) {
+        *self.0.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        self.0.1.notify_one();
+    }
+}
+
+fn battery_report(payload: &[u8]) -> Option<BudsStatus> {
+    // Some reports prefix the component count with a zero status byte.
+    let payload = payload.strip_prefix(&[0]).unwrap_or(payload);
+    let (&count, pairs) = payload.split_first()?;
+    if !(1..=3).contains(&count) || pairs.len() != usize::from(count) * 2 {
+        return None;
+    }
+    let mut buds = BudsStatus::default();
+    for pair in pairs.as_chunks::<2>().0 {
+        let percent = pair[1] & 0x7f;
+        let reading = (1..=100).contains(&percent).then_some(BudBattery { percent, charging: pair[1] & 0x80 != 0 });
+        match pair[0] {
+            1 => buds.left = reading,
+            2 => buds.right = reading,
+            3 => buds.case = reading,
+            _ => return None,
+        }
+    }
+    (buds.left.is_some() || buds.right.is_some() || buds.case.is_some()).then_some(buds)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn battery_reports_distinguish_the_two_buds_and_the_case() {
+        let parts = battery_report(&[0, 3, 1, 75, 2, 0x80 | 90, 3, 0]).unwrap();
+        assert_eq!(parts.left, Some(BudBattery { percent: 75, charging: false }));
+        assert_eq!(parts.right, Some(BudBattery { percent: 90, charging: true }));
+        assert!(parts.case.is_none());
+        assert!(battery_report(&[2, 1, 50]).is_none());
+    }
 
     fn hex(s: &str) -> Vec<u8> {
         (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()

@@ -1421,6 +1421,17 @@ impl Inner {
                                 inner.events.lock().unwrap_or_else(|e| e.into_inner()).send(ServiceEvent::Battery(v));
                         }
                     }
+                    HostEvent::EarbudBattery { left, right } => {
+                        if let Some(inner) = weak.upgrade() {
+                            let part = |v: u8| ipc::BudBattery { percent: v, charging: false };
+                            let buds = (left.is_some() || right.is_some()).then(|| ipc::BudsStatus {
+                                left: left.map(part),
+                                right: right.map(part),
+                                ..Default::default()
+                            });
+                            let _ = inner.event_sender().send(ServiceEvent::Buds(buds));
+                        }
+                    }
                     HostEvent::BatteryRefused => {
                         tracing::debug!("host event: battery refused");
                         if let Some(inner) = weak.upgrade() {

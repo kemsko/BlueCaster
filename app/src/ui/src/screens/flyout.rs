@@ -29,8 +29,8 @@ use crate::shell;
 use crate::theme::{self, ActivePalette as _};
 use crate::ui::mixer::MixerList;
 use crate::ui::stream::{
-    ConnectButton, VolumeControl, adapter_drivers, battery_level, copy_error, current_profile, dot, fix_for, fix_icon,
-    is_app_fault, mic_row, report_error, ring_sized, run_fix, state_colors,
+    ConnectButton, VolumeControl, adapter_drivers, battery_level, bud_batteries, copy_error, current_profile, dot,
+    fix_for, fix_icon, is_app_fault, mic_row, report_error, ring_sized, run_fix, state_colors,
 };
 use crate::ui::{self, ButtonKind, IconName, icon};
 use crate::windows;
@@ -133,46 +133,59 @@ impl Flyout {
             _ => t("profile.none_selected"),
         };
         let advertised = entry.filter(|_| broadcast.is_none()).map_or("", |e| e.device.name.as_str());
+        let individual = entry
+            .filter(|e| broadcast.is_none() && stream_active(entry_state(snap, e)))
+            .and_then(|e| bud_batteries(&format!("fly-{}", e.key), s, cx));
+        let show_total = individual.is_none() && broadcast.is_none() && flyout_parts(snap).battery;
         Some(
             div()
                 .flex()
-                .items_center()
-                .gap(theme::S2)
-                .child(ring_sized(
-                    "fly-device-photo",
-                    s.state,
-                    s.volume,
-                    46.,
-                    true,
-                    ui::product_photo::thumbnail(
-                        advertised,
-                        if broadcast.is_some() { IconName::Pulse } else { IconName::Headphones },
-                        36.,
-                    ),
-                    cx,
-                ))
+                .flex_col()
+                .gap(theme::S1)
                 .child(
                     div()
                         .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
+                        .items_center()
+                        .gap(theme::S2)
+                        .child(ring_sized(
+                            "fly-device-photo",
+                            s.state,
+                            s.volume,
+                            46.,
+                            true,
+                            ui::product_photo::thumbnail(
+                                advertised,
+                                if broadcast.is_some() { IconName::Pulse } else { IconName::Headphones },
+                                36.,
+                            ),
+                            cx,
+                        ))
                         .child(
                             div()
                                 .flex()
-                                .items_center()
-                                .gap(theme::S1)
-                                .text_size(theme::FS_SMALL)
-                                .text_color(color)
-                                .when(s.state != StreamState::Error, |d| d.child(dot(mark)))
-                                .child(div().truncate().child(stream_status_text(s)))
-                                .when(broadcast.is_none() && flyout_parts(snap).battery, |d| {
-                                    d.child(battery_level("fly-battery", s.battery, false, cx))
-                                }),
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(theme::S1)
+                                        .text_size(theme::FS_SMALL)
+                                        .text_color(color)
+                                        .when(s.state != StreamState::Error, |d| d.child(dot(mark)))
+                                        .child(div().truncate().child(stream_status_text(s)))
+                                        .when(show_total, |d| {
+                                            d.child(battery_level("fly-battery", s.battery, false, cx))
+                                        }),
+                                ),
+                        )
+                        .children(
+                            entry.filter(|_| broadcast.is_none()).map(|e| div().w(px(94.)).child(codec_picker(e, cx))),
                         ),
                 )
-                .children(entry.filter(|_| broadcast.is_none()).map(|e| div().w(px(94.)).child(codec_picker(e, cx)))),
+                .children(individual),
         )
     }
 
